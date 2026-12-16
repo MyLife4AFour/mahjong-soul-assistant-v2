@@ -1,0 +1,755 @@
+"""Fast screenshot geometry and HUD reading for the v2 recognizer.
+
+The tile classifier lives in :mod:`mahjong_v2.vision.pjura`; this module only
+finds tile bodies, orders the rivers, reads the HUD with RapidOCR and detects
+the coloured call banners.  All geometry is expressed relative to the client
+area so 1364x767 and 1920x1080 screenshots use the same code.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from mahjong_v2.vision.pjura import PjuraModel, TilePrediction
+
+
+class VisionError(RuntimeError):
+    """A screenshot does not contain a state we can read reliably."""
+
+
+@dataclass(frozen=True, slots=True)
+class TileBox:
+    """One classified visible tile."""
+
+    code: str
+    confidence: float
+    box: tuple[int, int, int, int]
+    rotation: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class HudReading:
+    """Visible table information read from the HUD."""
+
+    round_wind: str  # E / S / W / N
+    kyoku: int
+    remaining: int
+    scores: tuple[int, int, int, int]  # self, right, top, left
+    dealer_offset: int  # 0 self, 1 right, 2 top, 3 left
+    honba: int = 0
+    kyotaku: int = 0
+    action_seconds: int | None = None
+    match_type: str = "hanchan"
+
+
+_WHITE_MIN = 245
+_DRAWN_GAP_RATIO = 0.012
+_DEFAULT_MIN_SCORE = 0.20
+_RIVER_ROTATIONS = {0: 0, 1: 270, 2: 180, 3: 90}
+
+_HONORS = {"1z": "E", "2z": "S", "3z": "W", "4z": "N", "5z": "P", "6z": "F", "7z": "C"}
+
+
+def to_mjai(code: str) -> str:
+    """Convert the classifier's tile code to mjai notation."""
+
+    if code in _HONORS:
+        return _HONORS[code]
+    if len(code) == 2 and code[0] == "0" and code[1] in "mps":
+        return f"5{code[1]}r"
+    if len(code) == 2 and code[0] in "123456789" and code[1] in "mps":
+        return code
+    if code in {"E", "S", "W", "N", "P", "F", "C", "5mr", "5pr", "5sr"}:
+        return code
+    raise ValueError(f"unsupported tile code: {code!r}")
+
+
+def _rect(rect: Sequence[float], width: int, height: int) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = rect
+    return (
+        round(float(x0) * width),
+        round(float(y0) * height),
+        round(float(x1) * width),
+        round(float(y1) * height),
+    )
+
+
+def _white_components(
+    rgb: np.ndarray,
+    rect: Sequence[float],
+    *,
+    min_width: int,
+    max_width: int,
+    min_height: int,
+    max_height: int,
+    min_fill: float,
+) -> list[tuple[int, int, int, int]]:
+    height, width = rgb.shape[:2]
+    x0, y0, x1, y1 = _rect(rect, width, height)
+    crop = rgb[y0:y1, x0:x1]
+    if crop.size == 0:
+        return []
+    mask = np.all(crop >= _WHITE_MIN, axis=2).astype(np.uint8)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    boxes: list[tuple[int, int, int, int]] = []
+    for index in range(1, count):
+        x, y, box_width, box_height, area = (int(v) for v in stats[index])
+        if not (min_width <= box_width <= max_width):
+            continue
+        if not (min_height <= box_height <= max_height):
+            continue
+        if area < box_width * box_height * min_fill:
+            continue
+        boxes.append((x + x0, y + y0, box_width, box_height))
+    boxes.sort()
+    return boxes
+
+
+def hand_boxes(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
+    height, width = rgb.shape[:2]
+    return _white_components(
+        rgb,
+        (0.06, 0.82, 0.90, 1.0),
+        min_width=max(20, int(0.032 * width)),
+        max_width=max(30, int(0.062 * width)),
+        min_height=max(30, int(0.10 * height)),
+        max_height=max(40, int(0.18 * height)),
+        min_fill=0.35,
+    )
+
+
+def dora_boxes(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
+    height, width = rgb.shape[:2]
+    return _white_components(
+        rgb,
+        (0.0, 0.02, 0.18, 0.125),
+        min_width=max(12, int(0.018 * width)),
+        max_width=max(18, int(0.05 * width)),
+        min_height=max(18, int(0.04 * height)),
+        max_height=max(24, int(0.10 * height)),
+        min_fill=0.35,
+    )
+
+
+def _rotate_bgr(bgr: np.ndarray, degrees: int) -> np.ndarray:
+    if degrees == 0:
+        return bgr
+    if degrees == 90:
+        return cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if degrees == 180:
+        return cv2.rotate(bgr, cv2.ROTATE_180)
+    if degrees == 270:
+        return cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+    raise ValueError(f"unsupported rotation: {degrees}")
+
+
+def _crop_bgr(rgb: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+    x, y, width, height = box
+    return cv2.cvtColor(rgb[y : y + height, x : x + width], cv2.COLOR_RGB2BGR)
+
+
+def _predict_rotations(
+    model: PjuraModel,
+    rgb: np.ndarray,
+    box: tuple[int, int, int, int],
+    rotations: Iterable[int],
+) -> dict[int, TilePrediction]:
+    crop = _crop_bgr(rgb, box)
+    result: dict[int, TilePrediction] = {}
+    for rotation in rotations:
+        prediction = model.predict([_rotate_bgr(crop, rotation)])[0]
+        result[rotation] = prediction
+    return result
+
+
+def classify_upright(
+    rgb: np.ndarray,
+    model: PjuraModel,
+    boxes: Sequence[tuple[int, int, int, int]],
+) -> tuple[TileBox, ...]:
+    """Classify tiles that are displayed upright (hand and dora)."""
+
+    tiles: list[TileBox] = []
+    for box in boxes:
+        prediction = _predict_rotations(model, rgb, box, (0,))[0]
+        tiles.append(
+            TileBox(
+                code=prediction.code,
+                confidence=prediction.confidence,
+                box=box,
+                rotation=0,
+            )
+        )
+    return tuple(tiles)
+
+
+def detect_hand(rgb: np.ndarray, model: PjuraModel) -> tuple[TileBox, ...]:
+    return classify_upright(rgb, model, hand_boxes(rgb))
+
+
+def detect_dora(rgb: np.ndarray, model: PjuraModel) -> tuple[TileBox, ...]:
+    return classify_upright(rgb, model, dora_boxes(rgb))
+
+
+def _river_components(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
+    height, width = rgb.shape[:2]
+    return _white_components(
+        rgb,
+        (0.33, 0.14, 0.68, 0.69),
+        min_width=max(16, int(0.011 * width)),
+        max_width=max(50, int(0.11 * width)),
+        min_height=max(16, int(0.020 * height)),
+        max_height=max(55, int(0.12 * height)),
+        min_fill=0.20,
+    )
+
+
+def _bucket_river(
+    boxes: Sequence[tuple[int, int, int, int]], width: int, height: int
+) -> dict[int, list[tuple[int, int, int, int]]]:
+    buckets: dict[int, list[tuple[int, int, int, int]]] = {0: [], 1: [], 2: [], 3: []}
+    for box in boxes:
+        x, y, box_width, box_height = box
+        cx, cy = x + box_width / 2, y + box_height / 2
+        if cy < 0.30 * height and 0.39 * width < cx < 0.65 * width:
+            bucket = 2
+        elif cx < 0.45 * width and 0.24 * height < cy < 0.45 * height:
+            bucket = 3
+        elif cx > 0.585 * width and 0.29 * height < cy < 0.53 * height:
+            bucket = 1
+        elif cy > 0.48 * height and 0.33 * width < cx < 0.63 * width:
+            bucket = 0
+        else:
+            continue
+        buckets[bucket].append(box)
+    return buckets
+
+
+def detect_rivers(rgb: np.ndarray, model: PjuraModel) -> tuple[tuple[TileBox, ...], ...]:
+    """Detect and classify the four river buckets in player order.
+
+    Buckets are ``self, right, top, left``.  A highlighted call tile is one
+    oversized white component; the model is allowed to choose the rotation
+    with the highest confidence for those low-confidence/merged boxes.
+    """
+
+    height, width = rgb.shape[:2]
+    buckets = _bucket_river(_river_components(rgb), width, height)
+    rivers: list[tuple[TileBox, ...]] = []
+    for offset in range(4):
+        boxes = buckets[offset]
+        if offset in (1, 3):
+            boxes = sorted(boxes, key=lambda b: (b[1], b[0]))
+        else:
+            boxes = sorted(boxes, key=lambda b: (b[0], b[1]))
+        tiles: list[TileBox] = []
+        for box in boxes:
+            preferred = _RIVER_ROTATIONS[offset]
+            predictions = _predict_rotations(model, rgb, box, (preferred,))
+            prediction = predictions[preferred]
+            rotation = preferred
+            if prediction.confidence < 0.50:
+                all_predictions = _predict_rotations(model, rgb, box, (0, 90, 180, 270))
+                best_rotation, best = max(
+                    all_predictions.items(), key=lambda item: item[1].confidence
+                )
+                if best.confidence >= prediction.confidence + 0.08:
+                    prediction = best
+                    rotation = best_rotation
+            if prediction.confidence < _DEFAULT_MIN_SCORE:
+                continue
+            tiles.append(
+                TileBox(
+                    code=prediction.code,
+                    confidence=prediction.confidence,
+                    box=box,
+                    rotation=rotation,
+                )
+            )
+        rivers.append(tuple(tiles))
+    return tuple(rivers)
+
+
+def _base_code(code: str) -> str:
+    if len(code) == 2 and code[0] == "0":
+        return "5" + code[1]
+    return code
+
+
+def _is_chi(codes: Sequence[str]) -> bool:
+    normalised = [_base_code(code) for code in codes]
+    if any(len(code) != 2 or code[1] not in "mps" for code in normalised):
+        return False
+    suits = {code[1] for code in normalised}
+    if len(suits) != 1:
+        return False
+    ranks = sorted(int(code[0]) for code in normalised)
+    return len(set(ranks)) == 3 and ranks == [ranks[0], ranks[0] + 1, ranks[0] + 2]
+
+
+def _group_melds(tiles: Sequence[TileBox]) -> tuple[tuple[TileBox, ...], ...]:
+    """Partition own meld tiles, left to right, into valid three-tile melds.
+
+    Each coloured call group is laid out left to right.  A merged mask may
+    contain several tiles, so the split boxes are already individual tiles
+    by the time they reach this function.  Only chi and pon are handled for
+    now; four-tile kans need additional orientation/visibility evidence.
+    """
+
+    def search(start: int) -> tuple[tuple[TileBox, ...], ...] | None:
+        if start == len(tiles):
+            return ()
+        group = tuple(tiles[start : start + 3])
+        if len(group) == 3:
+            codes = [tile.code for tile in group]
+            if len(set(_base_code(code) for code in codes)) == 1 or _is_chi(codes):
+                rest = search(start + 3)
+                if rest is not None:
+                    return (group,) + rest
+        return None
+
+    if not tiles:
+        return ()
+    grouped = search(0)
+    if grouped is None:
+        raise VisionError("无法解析己方副露牌型")
+    return grouped
+
+
+def _meld_components(
+    rgb: np.ndarray,
+    hand_geometry: Sequence[tuple[int, int, int, int]] | None = None,
+) -> list[tuple[int, int, int, int]]:
+    height, width = rgb.shape[:2]
+    if hand_geometry:
+        hand_right = max(x + box_width for x, _, box_width, _ in hand_geometry)
+        x0 = max(int(0.47 * width), hand_right + int(0.015 * width))
+    else:
+        x0 = int(0.47 * width)
+    return _white_components(
+        rgb,
+        (x0 / width, 0.82, 0.99, 0.985),
+        min_width=max(18, int(0.015 * width)),
+        max_width=max(80, int(0.25 * width)),
+        min_height=max(20, int(0.035 * height)),
+        max_height=max(50, int(0.11 * height)),
+        min_fill=0.20,
+    )
+
+
+def _split_meld_boxes(
+    boxes: Sequence[tuple[int, int, int, int]], width: int
+) -> list[tuple[int, int, int, int]]:
+    # One upright meld tile is a little narrower than a hand tile.  The
+    # ratio is stable across the supported 16:9 client sizes.  A component
+    # spanning two or more overlapping tiles is split into equal chunks;
+    # this is enough for the 127px two-tile component seen at 1364px.
+    pitch = max(18, int(round(0.046 * width)))
+    result: list[tuple[int, int, int, int]] = []
+    for x, y, box_width, box_height in boxes:
+        count = max(1, min(4, int(round(box_width / pitch))))
+        for index in range(count):
+            chunk_left = x + index * box_width // count
+            chunk_right = x + (index + 1) * box_width // count
+            result.append((chunk_left, y, chunk_right - chunk_left, box_height))
+    return result
+
+
+def detect_self_melds(
+    rgb: np.ndarray,
+    model: PjuraModel,
+    *,
+    hand_geometry: Sequence[tuple[int, int, int, int]] | None = None,
+) -> tuple[tuple[TileBox, ...], ...]:
+    """Read the player's own meld tray (chi/pon only at present)."""
+
+    height, width = rgb.shape[:2]
+    if hand_geometry is None:
+        hand_geometry = hand_boxes(rgb)
+    boxes = _split_meld_boxes(_meld_components(rgb, hand_geometry), width)
+    tiles: list[TileBox] = []
+    for box in boxes:
+        predictions = _predict_rotations(model, rgb, box, (0, 90, 180, 270))
+        rotation, prediction = max(
+            predictions.items(), key=lambda item: item[1].confidence
+        )
+        if prediction.confidence < 0.15:
+            continue
+        tiles.append(
+            TileBox(
+                code=prediction.code,
+                confidence=prediction.confidence,
+                box=box,
+                rotation=rotation,
+            )
+        )
+    return _group_melds(tiles)
+
+
+def drawn_index(
+    hand: Sequence[TileBox],
+    *,
+    height: int,
+    expected_without_draw: int = 13,
+) -> int | None:
+    """Return the index of the fresh tile in a 14-tile hand.
+
+    Mahjong Soul normally keeps the drawn tile at the far right.  Depending
+    on the player's auto-sort setting it can instead be raised inside the
+    sorted hand (seen in ``game-live-first-turn.png`` where 1z is drawn).
+    """
+
+    if len(hand) != expected_without_draw + 1:
+        return None
+    baseline = sorted(tile.box[1] for tile in hand)[len(hand) // 2]
+    threshold = max(8, round(0.015 * height))
+    raised = [
+        index
+        for index, tile in enumerate(hand)
+        if tile.box[1] < baseline - threshold
+    ]
+    if raised:
+        return raised[-1]
+    # With auto-sort the drawn tile can remain at the right edge without
+    # being raised; it is then separated from the previous tile by a wider
+    # gap than the regular hand spacing.  No raised tile and no edge gap
+    # usually means a call-discard frame rather than a draw.  Treating that
+    # as a draw would invent a tile and mislead the decision engine.
+    if len(hand) >= 2:
+        gaps = [
+            hand[i].box[0] - (hand[i - 1].box[0] + hand[i - 1].box[2])
+            for i in range(1, len(hand))
+        ]
+        typical = sorted(gaps[:-1])[len(gaps[:-1]) // 2] if len(gaps) > 1 else 0
+        gap_threshold = max(10, round(0.012 * height * 16 / 9))
+        if gaps[-1] > max(gap_threshold, typical + 8):
+            return len(hand) - 1
+    return None
+
+
+_CALL_BANNER_BOX = (0.2933, 0.6389, 0.6598, 0.8083)  # 400,490,900,620 at 1364x767
+_CALL_BANNER_COLOURS: dict[str, tuple[tuple[int, int], int, int]] = {
+    "chi": ((65, 90), 120, 70),
+    "pon": ((92, 106), 170, 80),
+    "ron": ((172, 18), 170, 110),
+    "prompt": ((125, 155), 150, 80),
+}
+_CALL_BANNER_MIN_AREA = 1500.0
+_CALL_BANNER_SIZE = ((100, 260), (35, 100))
+_ACTION_TIMER_BOX = (0.70, 0.60, 0.86, 0.82)
+_KYOTAKU_COUNTER_BOX = (0.02, 0.10, 0.11, 0.18)
+_HONBA_COUNTER_BOX = (0.11, 0.10, 0.20, 0.18)
+
+
+class HudReader:
+    """RapidOCR-backed HUD reader with a process-wide lazy engine."""
+
+    def __init__(self) -> None:
+        self._engine: Any | None = None
+        self._lock = threading.RLock()
+
+    def _get_engine(self) -> Any:
+        if self._engine is None:
+            with self._lock:
+                if self._engine is None:
+                    try:
+                        from rapidocr_onnxruntime import RapidOCR
+                    except ImportError as exc:
+                        raise RuntimeError(
+                            "rapidocr_onnxruntime is not installed in this interpreter"
+                        ) from exc
+                    engine = RapidOCR()
+                    engine.use_text_det = False
+                    self._engine = engine
+        return self._engine
+
+    def _texts_scored(
+        self,
+        rgb: np.ndarray,
+        rect: Sequence[float],
+        *,
+        rotation: int = 0,
+        scale: int = 4,
+    ) -> list[tuple[str, float]]:
+        height, width = rgb.shape[:2]
+        box = _rect(rect, width, height)
+        image = Image.fromarray(rgb[:, :, :3]).crop(box)
+        if rotation:
+            image = image.rotate(rotation, expand=True)
+        if scale > 1:
+            image = image.resize(
+                (image.width * scale, image.height * scale),
+                Image.Resampling.LANCZOS,
+            )
+        with self._lock:
+            engine = self._get_engine()
+            result, _ = engine(np.asarray(image), text_score=0.05)
+        texts: list[tuple[str, float]] = []
+        for entry in result or []:
+            if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                score = float(entry[2]) if len(entry) >= 3 else 0.0
+                texts.append(
+                    (unicodedata.normalize("NFKC", str(entry[1])).strip(), score)
+                )
+        return texts
+
+    def _texts(
+        self,
+        rgb: np.ndarray,
+        rect: Sequence[float],
+        *,
+        rotation: int = 0,
+        scale: int = 4,
+    ) -> list[str]:
+        return [
+            text
+            for text, _score in self._texts_scored(
+                rgb, rect, rotation=rotation, scale=scale
+            )
+        ]
+
+    def read_action_timer(self, rgb: np.ndarray) -> int | None:
+        """Return the countdown value when the decision timer is visible.
+
+        The large timer sits below the hand area.  A real countdown is
+        recognised with high confidence; low-confidence OCR fragments on
+        lobby/replay frames must not be mistaken for a decision phase.
+        """
+
+        for text, score in self._texts_scored(
+            rgb, _ACTION_TIMER_BOX, scale=1
+        ):
+            if score < 0.60:
+                continue
+            compact = re.sub(r"\s+", "", text)
+            # OCR may include a neighbouring button glyph (e.g. "過10").
+            for number in re.findall(r"\d{1,2}", compact):
+                value = int(number)
+                if 1 <= value <= 60:
+                    return value
+        return None
+
+    def _read_counter(self, rgb: np.ndarray, rect: Sequence[float]) -> int:
+        """Read one of the top-left riichi-stick / honba counters.
+
+        The counter is drawn as "xN"; RapidOCR sometimes splits the x and
+        the digit into separate tokens (and occasionally emits unrelated
+        low-confidence fragments from the icon).  Prefer a token that starts
+        with x/×; otherwise accept a high-confidence standalone number.
+        Zero is also the safe default when the HUD hides the counter.
+        """
+
+        numeric: list[tuple[int, float]] = []
+        for text, score in self._texts_scored(rgb, rect, scale=4):
+            if score < 0.50:
+                continue
+            compact = re.sub(r"\s+", "", text)
+            match = re.fullmatch(r"[xX×](\d{1,3})", compact)
+            if match is not None:
+                return int(match.group(1))
+            match = re.fullmatch(r"(\d{1,3})", compact)
+            if match is not None and score >= 0.70:
+                numeric.append((int(match.group(1)), score))
+        if not numeric:
+            return 0
+        return max(numeric, key=lambda item: item[1])[0]
+
+    def read_counters(self, rgb: np.ndarray) -> tuple[int, int]:
+        """Return (kyotaku, honba) visible below the dora indicators."""
+
+        return (
+            self._read_counter(rgb, _KYOTAKU_COUNTER_BOX),
+            self._read_counter(rgb, _HONBA_COUNTER_BOX),
+        )
+
+    def read_match_type(self, rgb: np.ndarray, round_wind: str) -> str:
+        """Read 四人东/四人南 from the room label below the dora HUD.
+
+        The Korean/Chinese room name is not needed; only the game-length
+        token is used.  Fall back to hanchan for unreadable labels to keep
+        the previous behaviour.
+        """
+
+        for token in self._texts(rgb, (0.0, 0.13, 0.30, 0.24), scale=4):
+            compact = re.sub(r"\s+", "", token)
+            if re.search(r"[四4]人(?:南|南場|南场)", compact):
+                return "hanchan"
+            if re.search(r"[四4]人(?:东|東)", compact):
+                return "tonpuu"
+        return "hanchan"
+
+    def read(self, rgb: np.ndarray) -> HudReading:
+        height, width = rgb.shape[:2]
+        center_tokens = self._texts(rgb, (0.43, 0.31, 0.58, 0.45), scale=3)
+        # Round wind and kyoku are in one label e.g. 東1局.  RapidOCR often
+        # reads 東 as 束; normalise both before extracting the value.  Parse
+        # per-token because OCR also emits unrelated nearby numeric tokens.
+        round_char: str | None = None
+        kyoku = 1
+        mapping = {
+            "東": "E",
+            "东": "E",
+            "束": "E",
+            "南": "S",
+            "西": "W",
+            "北": "N",
+        }
+        for token in center_tokens:
+            compact = re.sub(r"\s+", "", token)
+            match = re.search(r"([東东束南西西北])([1-4])局", compact)
+            if match is None:
+                continue
+            round_char = mapping.get(match.group(1))
+            kyoku = int(match.group(2))
+            break
+        if round_char is None:
+            for token in center_tokens:
+                if "局" not in token:
+                    continue
+                for char in token:
+                    round_char = mapping.get(char)
+                    if round_char is not None:
+                        break
+                digit = re.search(r"([1-4])", token)
+                if digit is not None:
+                    kyoku = int(digit.group(1))
+                break
+
+        remaining: int | None = None
+        for token in center_tokens:
+            compact = re.sub(r"\s+", "", token)
+            match = re.search(r"余\D*(\d{1,3})", compact)
+            if match is not None:
+                remaining = int(match.group(1))
+                break
+        if remaining is None:
+            raise VisionError("无法读取余牌")
+        if not 0 <= remaining <= 70:
+            raise VisionError(f"余牌数值异常: {remaining}")
+        if round_char is None:
+            raise VisionError("无法读取场风")
+
+        score_rects = (
+            (0.464, 0.420, 0.536, 0.474, 0),
+            (0.520, 0.335, 0.566, 0.430, 90),
+            (0.464, 0.307, 0.536, 0.361, 180),
+            (0.433, 0.335, 0.479, 0.430, 270),
+        )
+        scores: list[int] = []
+        for x0, y0, x1, y1, rotation in score_rects:
+            values = self._texts(rgb, (x0, y0, x1, y1), rotation=rotation, scale=4)
+            found: int | None = None
+            for value in values:
+                match = re.fullmatch(r"\d{2,7}", re.sub(r"\s+", "", value))
+                if match is None:
+                    match = re.search(r"\d{2,7}", value)
+                if match is not None:
+                    found = int(match.group())
+                    break
+            if found is None:
+                raise VisionError("无法读取分数")
+            scores.append(found)
+
+        dealer = _dealer_offset(rgb)
+        if dealer is None:
+            raise VisionError("无法识别庄家标记")
+        kyotaku, honba = self.read_counters(rgb)
+        match_type = self.read_match_type(rgb, round_char)
+        return HudReading(
+            round_wind=round_char,
+            kyoku=kyoku,
+            remaining=remaining,
+            scores=tuple(scores),
+            dealer_offset=dealer,
+            honba=honba,
+            kyotaku=kyotaku,
+            action_seconds=self.read_action_timer(rgb),
+            match_type=match_type,
+        )
+
+    def call_actions(self, rgb: np.ndarray) -> tuple[str, ...]:
+        """Read the coloured call prompt above the hand."""
+
+        height, width = rgb.shape[:2]
+        x0, y0, x1, y1 = _rect(_CALL_BANNER_BOX, width, height)
+        crop = rgb[y0:y1, x0:x1, :3]
+        if crop.size == 0:
+            return ()
+        hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
+        hue, saturation, value = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+        sx, sy = width / 1364.0, height / 767.0
+        found: set[str] = set()
+        for label, ((low, high), min_saturation, min_value) in _CALL_BANNER_COLOURS.items():
+            hues = (hue >= low) & (hue <= high) if low <= high else (hue >= low) | (hue <= high)
+            mask = hues & (saturation >= min_saturation) & (value >= min_value)
+            joined = cv2.morphologyEx(
+                mask.astype(np.uint8) * 255,
+                cv2.MORPH_CLOSE,
+                np.ones((5, 9), dtype=np.uint8),
+            )
+            count, _, stats, _ = cv2.connectedComponentsWithStats(joined)
+            for index in range(1, count):
+                x, y, banner_width, banner_height, area = (
+                    int(value_) for value_ in stats[index]
+                )
+                if area < _CALL_BANNER_MIN_AREA * sx * sy:
+                    continue
+                (min_w, max_w), (min_h, max_h) = _CALL_BANNER_SIZE
+                if not (min_w * sx <= banner_width <= max_w * sx):
+                    continue
+                if not (min_h * sy <= banner_height <= max_h * sy):
+                    continue
+                if area < 0.3 * banner_width * banner_height:
+                    continue
+                found.add(label)
+                break
+        return tuple(sorted(found))
+
+
+def _red_fraction(crop: np.ndarray) -> float:
+    r = crop[:, :, 0].astype(np.int16)
+    g = crop[:, :, 1].astype(np.int16)
+    b = crop[:, :, 2].astype(np.int16)
+    mask = (r - g > 40) & (r - b > 30) & (r > 120)
+    return float(mask.mean()) if mask.size else 0.0
+
+
+def _dealer_offset(rgb: np.ndarray) -> int | None:
+    height, width = rgb.shape[:2]
+    markers = {
+        3: (0.423, 0.296, 0.448, 0.326),
+        2: (0.556, 0.296, 0.582, 0.326),
+        1: (0.556, 0.458, 0.585, 0.494),
+        0: (0.414, 0.459, 0.444, 0.495),
+    }
+    best_offset: int | None = None
+    best_score = 0.25
+    for offset, (x0, y0, x1, y1) in markers.items():
+        crop = rgb[
+            int(y0 * height) : int(y1 * height),
+            int(x0 * width) : int(x1 * width),
+        ]
+        score = _red_fraction(crop)
+        if score > best_score:
+            best_score = score
+            best_offset = offset
+    return best_offset
+
+
+def estimate_score(rgb: np.ndarray, model: PjuraModel) -> dict[str, Any]:
+    """Small diagnostic helper for interactive checks."""
+
+    return {
+        "hand": [t.code for t in detect_hand(rgb, model)],
+        "dora": [t.code for t in detect_dora(rgb, model)],
+        "rivers": [[t.code for t in river] for river in detect_rivers(rgb, model)],
+    }

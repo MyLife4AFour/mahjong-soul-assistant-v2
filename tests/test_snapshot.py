@@ -1,0 +1,243 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from mahjong_v2.engine import MortalSnapshotEngine
+from mahjong_v2.state.snapshot import SnapshotBuilder
+from mahjong_v2.vision.layout import VisionError, to_mjai
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="module")
+def builder() -> SnapshotBuilder:
+    return SnapshotBuilder()
+
+
+@pytest.fixture(scope="module")
+def engine() -> MortalSnapshotEngine:
+    return MortalSnapshotEngine()
+
+
+def _load_rgb(name: str) -> np.ndarray:
+    image = cv2.imread(str(FIXTURES / name), cv2.IMREAD_COLOR)
+    assert image is not None
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def _expected(name: str) -> list[str]:
+    meta = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    return list(meta["expected"])
+
+
+def test_to_mjai() -> None:
+    assert to_mjai("1m") == "1m"
+    assert to_mjai("0p") == "5pr"
+    assert to_mjai("1z") == "E"
+    assert to_mjai("7z") == "C"
+
+
+def test_first_turn_snapshot_and_evaluation(
+    builder: SnapshotBuilder, engine: MortalSnapshotEngine
+) -> None:
+    state = builder.read(_load_rgb("game-live-first-turn.png"))
+    expected = _expected("game-live-first-turn.png")
+    assert [tile.code for tile in state.hand] == expected
+    assert state.hud.round_wind == "E"
+    assert state.hud.kyoku == 1
+    assert state.hud.remaining == 67
+    assert state.hud.dealer_offset == 2
+    assert state.hud.scores == (25000, 25000, 25000, 25000)
+    assert (state.hud.kyotaku, state.hud.honba) == (0, 0)
+    assert state.hud.match_type == "hanchan"
+    assert [tile.code for tile in state.dora] == ["2p"]
+    assert [[tile.code for tile in river] for river in state.rivers] == [
+        [],
+        [],
+        ["4z"],
+        ["9m"],
+    ]
+    assert state.actions == ()
+    # 1z (East) is raised in the middle of this hand, not at the right edge.
+    assert state.snapshot["phase"] == "draw"
+    assert state.snapshot["draw"] == "E"
+    assert state.snapshot["hand"] == [
+        "1p",
+        "1p",
+        "3p",
+        "5p",
+        "4s",
+        "6s",
+        "8s",
+        "8s",
+        "W",
+        "F",
+        "F",
+        "C",
+        "7p",
+    ]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.provider in {"CUDAExecutionProvider", "CPUExecutionProvider"}
+    assert evaluation.best.semantic == "discard"
+    assert evaluation.best.label == "打 E"
+    assert evaluation.legal_count == 11
+
+
+def test_1920_turn_snapshot_and_evaluation(
+    builder: SnapshotBuilder, engine: MortalSnapshotEngine
+) -> None:
+    state = builder.read(_load_rgb("game-live-1920-turn.png"))
+    assert [tile.code for tile in state.hand] == _expected(
+        "game-live-1920-turn.png"
+    )
+    assert state.hud.remaining == 66
+    assert state.hud.dealer_offset == 1
+    assert (state.hud.kyotaku, state.hud.honba) == (0, 0)
+    assert state.hud.match_type == "hanchan"
+    assert [tile.code for tile in state.dora] == ["3p"]
+    assert [[tile.code for tile in river] for river in state.rivers] == [
+        [],
+        ["8s"],
+        ["4z"],
+        ["5z"],
+    ]
+    assert state.actions == ()
+    assert state.snapshot["phase"] == "draw"
+    assert state.snapshot["draw"] == "5m"
+    assert "5mr" in state.snapshot["hand"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.best.semantic == "discard"
+    assert evaluation.best.label == "打 W"
+    assert evaluation.legal_count == 13
+
+
+def test_1920_chi_snapshot_and_evaluation(
+    builder: SnapshotBuilder, engine: MortalSnapshotEngine
+) -> None:
+    state = builder.read(_load_rgb("game-live-1920-chi.png"))
+    expected = _expected("game-live-1920-chi.png")
+    assert [tile.code for tile in state.hand] == expected
+    assert state.hud.remaining == 67
+    assert state.hud.dealer_offset == 1
+    assert (state.hud.kyotaku, state.hud.honba) == (0, 0)
+    assert state.hud.match_type == "hanchan"
+    assert [tile.code for tile in state.dora] == ["6z"]
+    assert [[tile.code for tile in river] for river in state.rivers] == [
+        [],
+        ["3z"],
+        ["2p"],
+        ["5p"],
+    ]
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["reaction_tile"] == "5p"
+    assert state.snapshot["draw"] is None
+    assert state.snapshot["hand"] == [to_mjai(code) for code in expected]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count == 2
+    assert {candidate.semantic for candidate in evaluation.candidates} == {
+        "pass",
+        "chi",
+    }
+    assert evaluation.best.semantic == "pass"
+    assert evaluation.best.label == "跳过"
+
+
+def test_self_melds_and_drawn_tile_are_decoded(builder: SnapshotBuilder) -> None:
+    state = builder.read(_load_rgb("game-step-now.png"))
+    assert state.hud.match_type == "tonpuu"
+    assert [tile.code for tile in state.hand] == [
+        "6m",
+        "8m",
+        "5p",
+        "6p",
+        "7p",
+        "3s",
+        "3s",
+        "1s",
+    ]
+    assert [[tile.code for tile in group] for group in state.melds] == [
+        ["3p", "2p", "4p"],
+        ["2s", "2s", "2s"],
+    ]
+    assert state.snapshot["melds"][0] == [
+        {
+            "type": "chi",
+            "actor": 0,
+            "target": 3,
+            "pai": "3p",
+            "consumed": ["2p", "4p"],
+        },
+        {
+            "type": "pon",
+            "actor": 0,
+            "target": 3,
+            "pai": "2s",
+            "consumed": ["2s", "2s"],
+        },
+    ]
+    assert state.snapshot["phase"] == "draw"
+    assert state.snapshot["draw"] == "1s"
+    assert state.snapshot["hand"] == [
+        "6m",
+        "8m",
+        "5p",
+        "6p",
+        "7p",
+        "3s",
+        "3s",
+    ]
+
+
+def test_no_prompt_and_non_decision_frame_raises(builder: SnapshotBuilder) -> None:
+    with pytest.raises(VisionError, match="未到己方回合"):
+        builder.read(_load_rgb("game-replay2.png"))
+
+
+def test_action_timer_is_read_only_for_real_decision_frames(
+    builder: SnapshotBuilder,
+) -> None:
+    assert builder.hud.read_action_timer(_load_rgb("game-live-first-turn.png")) == 19
+    assert builder.hud.read_action_timer(_load_rgb("game-live-1920-turn.png")) == 15
+    assert builder.hud.read_action_timer(_load_rgb("game-live-1920-chi.png")) == 10
+    # Replay frames show no countdown; stray digits in that region are
+    # low-confidence OCR fragments and must not start a decision phase.
+    assert builder.hud.read_action_timer(_load_rgb("game-replay2.png")) is None
+    assert builder.hud.read_action_timer(_load_rgb("game-step-now.png")) is None
+
+
+def test_synthetic_call_discard_frame_is_decoded(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    state = builder.read(_load_rgb("game-step-now-call-discard.png"))
+    assert state.hud.action_seconds == 19
+    assert state.snapshot["phase"] == "call_discard"
+    assert state.snapshot["draw"] is None
+    assert state.snapshot["last_call"] is not None
+    assert state.snapshot["last_call"]["type"] == "pon"
+    assert state.snapshot["hand"] == [
+        "6m", "8m", "5p", "6p", "7p", "3s", "3s", "1s",
+    ]
+    # The source screenshot is from the "dora double blade" event, so it
+    # carries two extra indicators.  Keep one to exercise the standard
+    # call-discard engine path (this synthetic frame is not an event fixture).
+    standard = dict(state.snapshot)
+    standard["dora"] = standard["dora"][:1]
+    evaluation = engine.evaluate(standard)
+    assert evaluation.legal_count > 0
+    assert evaluation.best.semantic == "discard"
+
+
+def test_nonzero_kyotaku_and_honba_are_read(builder: SnapshotBuilder) -> None:
+    # Screenshot from v1 live testing: 1 riichi stick, 3 honba, plus an
+    # away-from-keyboard overlay (only the HUD counters matter here).
+    assert builder.hud.read_counters(
+        _load_rgb("hud-honba-kyotaku-1364.png")
+    ) == (1, 3)
