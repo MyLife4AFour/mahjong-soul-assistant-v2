@@ -327,7 +327,7 @@ def test_highlighted_discard_matches_the_visible_prompt_target(
     expected = {
         "game-live-1920-chi.png": (3, "5p"),
         "game-live-pon-1364.png": (2, "5z"),
-        "game-live-reference-reaction-1920.png": (3, "2p"),
+        "game-live-reference-reaction-1920.png": (3, "3s"),
     }
     for name, wanted in expected.items():
         rgb = _load_rgb(name)

@@ -302,7 +302,15 @@ class SnapshotBuilder:
             else hand
         )
         actions = self.hud.call_actions(rgb)
-        rivers = detect_rivers(rgb, self.model, pixel_min=pixel_min)
+        rivers = detect_rivers(
+            rgb,
+            self.model,
+            pixel_min=pixel_min,
+            # A highlighted call tile can lower the classifier confidence a
+            # lot.  Only reaction frames need the relaxed threshold; the
+            # candidate set from buttons + hand validates the tile.
+            min_confidence=0.05 if actions else 0.20,
+        )
         riichi = detect_riichi_sticks(rgb)
         concealed_count = 13 - 3 * len(self_melds)
 

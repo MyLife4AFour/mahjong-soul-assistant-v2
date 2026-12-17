@@ -19,7 +19,12 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from mahjong_v2.vision.pjura import PjuraModel, TilePrediction
+from mahjong_v2.vision.pjura import (
+    RED_FIVE_THRESHOLD,
+    PjuraModel,
+    TilePrediction,
+    _red_fraction as _bgr_red_fraction,
+)
 from mahjong_v2.vision.screen_glyph import classify_glyph_box
 
 
@@ -63,6 +68,49 @@ _DORA_MIN_CONFIDENCE = 0.35
 _DRAWN_GAP_RATIO = 0.012
 _DEFAULT_MIN_SCORE = 0.20
 _RIVER_ROTATIONS = {0: 0, 1: 270, 2: 180, 3: 90}
+_RIVER_GRIDS: dict[int, dict[str, Any]] = {
+    0: {
+        "rect": (0.3806735, 0.4947917, 0.6207906, 0.7669271),
+        "rotation": 0,
+        "origin": (49.0, 28.0),
+        "columns": (44.5, 0.0),
+        "rows": (-3.0, 49.0),
+        "rows_count": 4,
+        "columns_count": 6,
+    },
+    1: {
+        "rect": (0.590044, 0.235677, 0.768668, 0.513021),
+        "rotation": 270,
+        "origin": (26.0, 42.0),
+        "columns": (28.8, -2.2),
+        "rows": (0.0, 56.0),
+        "rows_count": 4,
+        "columns_count": 6,
+    },
+    2: {
+        "rect": (0.396779, 0.085938, 0.587116, 0.286459),
+        "rotation": 180,
+        "origin": (23.0, 25.5),
+        "columns": (38.0, 0.0),
+        "rows": (1.5, 35.0),
+        "rows_count": 4,
+        "columns_count": 6,
+    },
+    3: {
+        "rect": (0.245242, 0.265625, 0.40776, 0.53776),
+        "rotation": 90,
+        "origin": (15.5, 30.0),
+        "columns": (30.0, 2.5),
+        "rows": (0.0, 53.0),
+        "rows_count": 4,
+        "columns_count": 6,
+    },
+}
+_RIVER_REF_WIDTH = 1366.0
+_RIVER_REF_HEIGHT = 768.0
+_GRID_CROP_SCALE = 0.55
+_GRID_RED_CROP_SCALE = 0.75
+_GRID_OCCUPANCY = 0.35
 
 _HONORS = {"1z": "E", "2z": "S", "3z": "W", "4z": "N", "5z": "P", "6z": "F", "7z": "C"}
 
@@ -293,7 +341,7 @@ def _bucket_river(
     return buckets
 
 
-def detect_rivers(
+def _detect_rivers_components(
     rgb: np.ndarray, model: PjuraModel, *, pixel_min: int = _WHITE_MIN
 ) -> tuple[tuple[TileBox, ...], ...]:
     """Detect and classify the four river buckets in player order.
@@ -340,6 +388,267 @@ def detect_rivers(
             )
         rivers.append(tuple(tiles))
     return tuple(rivers)
+
+
+def _map_rotated_roi_point(
+    rx: float, ry: float, roi_width: int, roi_height: int, rotation: int
+) -> tuple[float, float]:
+    """Inverse of :func:`_rotate_bgr` for a point in the rotated ROI."""
+
+    if rotation == 0:
+        return rx, ry
+    if rotation == 90:  # ROTATE_90_COUNTERCLOCKWISE
+        return roi_width - 1 - ry, rx
+    if rotation == 180:
+        return roi_width - 1 - rx, roi_height - 1 - ry
+    if rotation == 270:  # ROTATE_90_CLOCKWISE
+        return ry, roi_height - 1 - rx
+    raise ValueError(f"unsupported rotation: {rotation}")
+
+
+def _map_rotated_roi_box(
+    box: tuple[int, int, int, int],
+    roi_width: int,
+    roi_height: int,
+    rotation: int,
+) -> tuple[int, int, int, int]:
+    x, y, width, height = box
+    corners = (
+        (x, y),
+        (x + width, y),
+        (x, y + height),
+        (x + width, y + height),
+    )
+    mapped = [
+        _map_rotated_roi_point(rx, ry, roi_width, roi_height, rotation)
+        for rx, ry in corners
+    ]
+    xs = [point[0] for point in mapped]
+    ys = [point[1] for point in mapped]
+    return round(min(xs)), round(min(ys)), round(max(xs) - min(xs)), round(max(ys) - min(ys))
+
+
+def _refine_grid_crop(
+    rotated: np.ndarray,
+    center_x: float,
+    center_y: float,
+    half_width: float,
+    half_height: float,
+    pixel_min: int,
+) -> tuple[np.ndarray, tuple[int, int, int, int]] | None:
+    """Center a grid slot crop on the actual white tile component.
+
+    Grid slot centers are fitted to the reference UI and can be off by a
+    fraction of a tile (more so near the clipped edges of a river).  Classify
+    the connected white component nearest the slot instead of a fixed crop;
+    fall back to the fixed crop when the component is clearly a glow-merged
+    group or otherwise implausible.
+    """
+    height, width = rotated.shape[:2]
+    search_half_width = half_width * 1.65
+    search_half_height = half_height * 1.25
+    sx0 = max(0, round(center_x - search_half_width))
+    sx1 = min(width, round(center_x + search_half_width))
+    sy0 = max(0, round(center_y - search_half_height))
+    sy1 = min(height, round(center_y + search_half_height))
+    if sx1 <= sx0 or sy1 <= sy0:
+        return None
+    window = rotated[sy0:sy1, sx0:sx1]
+    mask = np.all(window >= pixel_min, axis=2).astype(np.uint8)
+    count, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    slot_area = (2.0 * half_width) * (2.0 * half_height)
+    best: tuple[float, tuple[int, int, int, int]] | None = None
+    for label in range(1, count):
+        x, y, component_width, component_height, area = stats[label]
+        if area < max(24.0, slot_area * 0.35):
+            continue
+        if component_width > 2.0 * half_width * 1.6:
+            continue
+        if component_height > 2.0 * half_height * 1.6:
+            continue
+        distance = float(
+            ((sx0 + centroids[label][0] - center_x) ** 2
+             + (sy0 + centroids[label][1] - center_y) ** 2) ** 0.5
+        )
+        if best is None or distance < best[0]:
+            best = (distance, (sx0 + int(x), sy0 + int(y), int(component_width), int(component_height)))
+    if best is None:
+        return None
+    x, y, component_width, component_height = best[1]
+    pad = 2
+    x0 = max(0, x - pad)
+    y0 = max(0, y - pad)
+    x1 = min(width, x + component_width + pad)
+    y1 = min(height, y + component_height + pad)
+    if (x1 - x0) > 2.0 * half_width * 1.8:
+        return None
+    if (y1 - y0) > 2.0 * half_height * 1.8:
+        return None
+    return rotated[y0:y1, x0:x1], (x0, y0, x1 - x0, y1 - y0)
+
+
+def detect_rivers(
+    rgb: np.ndarray,
+    model: PjuraModel,
+    *,
+    pixel_min: int = _WHITE_MIN,
+    min_confidence: float = _DEFAULT_MIN_SCORE,
+) -> tuple[tuple[TileBox, ...], ...]:
+    """Read the four rivers from the normalized Mahjong Soul slot grids.
+
+    A connected-component detector cannot reliably recover the order of
+    opponents' multi-row rivers and can miss a highlighted discard when its
+    glow merges with the tile.  The game's own layout is a regular grid per
+    seat, so slot centers are derived from the reference 1366x768 grid and
+    scaled to the current client size.  Every occupied slot is classified
+    upright after rotating the seat ROI to face the viewer.
+    """
+
+    height, width = rgb.shape[:2]
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    rivers: list[list[TileBox]] = [[], [], [], []]
+    for seat in range(4):
+        config = _RIVER_GRIDS[seat]
+        roi_x0, roi_y0, roi_x1, roi_y1 = _rect(config["rect"], width, height)
+        if roi_x1 <= roi_x0 or roi_y1 <= roi_y0:
+            continue
+        roi_bgr = bgr[roi_y0:roi_y1, roi_x0:roi_x1]
+        rotation = int(config["rotation"])
+        rotated = _rotate_bgr(roi_bgr, rotation)
+        rotated_height, rotated_width = rotated.shape[:2]
+
+        # The reference grid is authored in the rotated 1366x768 ROI.
+        ref_roi_width = (roi_x1 - roi_x0) * _RIVER_REF_WIDTH / width
+        ref_roi_height = (roi_y1 - roi_y0) * _RIVER_REF_HEIGHT / height
+        if rotation in (90, 270):
+            ref_rotated_width, ref_rotated_height = (
+                ref_roi_height,
+                ref_roi_width,
+            )
+        else:
+            ref_rotated_width, ref_rotated_height = (
+                ref_roi_width,
+                ref_roi_height,
+            )
+        if ref_rotated_width <= 0 or ref_rotated_height <= 0:
+            continue
+        scale_x = rotated_width / ref_rotated_width
+        scale_y = rotated_height / ref_rotated_height
+
+        origin_x, origin_y = config["origin"]
+        columns_x, columns_y = config["columns"]
+        rows_x, rows_y = config["rows"]
+        origin_x *= scale_x
+        origin_y *= scale_y
+        columns_x *= scale_x
+        columns_y *= scale_y
+        rows_x *= scale_x
+        rows_y *= scale_y
+
+        half_width = max(4.0, abs(columns_x) * _GRID_CROP_SCALE)
+        half_height = max(4.0, abs(rows_y) * _GRID_CROP_SCALE)
+        red_half_width = max(4.0, abs(columns_x) * _GRID_RED_CROP_SCALE)
+        red_half_height = max(4.0, abs(rows_y) * _GRID_RED_CROP_SCALE)
+
+        occupied: list[
+            tuple[
+                np.ndarray,
+                np.ndarray | None,
+                np.ndarray,
+                tuple[int, int, int, int],
+                tuple[int, int, int, int] | None,
+                float,
+            ]
+        ] = []
+        for row in range(int(config["rows_count"])):
+            for column in range(int(config["columns_count"])):
+                center_x = origin_x + column * columns_x + row * rows_x
+                center_y = origin_y + column * columns_y + row * rows_y
+                x0 = max(0, round(center_x - half_width))
+                x1 = min(rotated_width, round(center_x + half_width))
+                y0 = max(0, round(center_y - half_height))
+                y1 = min(rotated_height, round(center_y + half_height))
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                crop = rotated[y0:y1, x0:x1]
+                if crop.size == 0:
+                    continue
+                occupancy = float(
+                    np.all(crop >= pixel_min, axis=2).mean()
+                )
+                if occupancy < _GRID_OCCUPANCY:
+                    continue
+                red_x0 = max(0, round(center_x - red_half_width))
+                red_x1 = min(rotated_width, round(center_x + red_half_width))
+                red_y0 = max(0, round(center_y - red_half_height))
+                red_y1 = min(rotated_height, round(center_y + red_half_height))
+                red_crop = rotated[red_y0:red_y1, red_x0:red_x1]
+                refined = _refine_grid_crop(
+                    rotated,
+                    center_x,
+                    center_y,
+                    half_width,
+                    half_height,
+                    pixel_min,
+                )
+                slot_box = (x0, y0, x1 - x0, y1 - y0)
+                if refined is None:
+                    refined_crop = None
+                    refined_box = None
+                else:
+                    refined_crop, refined_box = refined
+                occupied.append(
+                    (crop, refined_crop, red_crop, slot_box, refined_box, occupancy)
+                )
+        if not occupied:
+            continue
+        slot_predictions = model.predict([item[0] for item in occupied])
+        refined_items = [item for item in occupied if item[1] is not None]
+        refined_predictions = (
+            model.predict([item[1] for item in refined_items])
+            if refined_items
+            else []
+        )
+        refined_by_id = {
+            id(item): prediction
+            for item, prediction in zip(refined_items, refined_predictions)
+        }
+        for item, slot_prediction in zip(occupied, slot_predictions):
+            prediction = slot_prediction
+            local_box = item[3]
+            refined_prediction = refined_by_id.get(id(item))
+            if (
+                refined_prediction is not None
+                and refined_prediction.confidence > slot_prediction.confidence
+            ):
+                prediction = refined_prediction
+                local_box = item[4]
+            code = prediction.base_code
+            if code in {"5m", "5p", "5s"}:
+                if _bgr_red_fraction(item[2]) >= RED_FIVE_THRESHOLD:
+                    code = "0" + code[1]
+            if prediction.confidence < min_confidence:
+                continue
+            original_box = _map_rotated_roi_box(
+                local_box,
+                roi_x1 - roi_x0,
+                roi_y1 - roi_y0,
+                rotation,
+            )
+            rivers[seat].append(
+                TileBox(
+                    code=code,
+                    confidence=prediction.confidence,
+                    box=(
+                        original_box[0] + roi_x0,
+                        original_box[1] + roi_y0,
+                        original_box[2],
+                        original_box[3],
+                    ),
+                    rotation=0,
+                )
+            )
+    return tuple(tuple(river) for river in rivers)
 
 
 def _base_code(code: str) -> str:
