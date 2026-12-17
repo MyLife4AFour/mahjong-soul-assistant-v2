@@ -7,7 +7,7 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **33 passed**（约 10 秒），以下功能均已覆盖测试：
+- 最新验证：`pytest -q` → **37 passed**（约 11 秒），以下功能均已覆盖测试：
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
   - 手牌、宝牌、四家牌河（4×6 槽位网格 + 牌面组件精修）、自家吃/碰（含重叠组件拆分）、吃牌响应、碰牌响应及唯一来源推断。
@@ -18,7 +18,7 @@
   - 无摸牌但计时器可见且有自家副露时的 `call_discard`，`last_call` 可用。
   - 非零供托/本场（`hud-honba-kyotaku-1364.png` 实测 1 供托 / 3 本场）。
   - 比赛类型（四人东/四人南）。
-  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。修复后真实对局中捕获的“吃”提示（`live-reaction-110802.png`、`live2-reaction-111655.png`）源码版 UI 显示“跳过”响应建议（`scratch/desktop-v2-live-response-verified.png`）。PyInstaller one-dir 打包已完成（`dist\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`）；打包版截图模式和普通回合自动监控已验证，打包版自动监控也在真实“吃”提示中显示“跳过”（`scratch/desktop-v2-packaged-live-response.png`）。更长时间/更多提示类型的打包版自动监控仍待继续验证。
+  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。修复后真实对局中捕获的“吃”提示（`live-reaction-110802.png`、`live2-reaction-111655.png`）源码版 UI 显示“跳过”响应建议（`scratch/desktop-v2-live-response-verified.png`）。PyInstaller one-dir 打包已完成（`dist\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`）；打包版截图模式和普通回合自动监控已验证，打包版自动监控也在真实“吃”提示中显示“跳过”（`scratch/desktop-v2-packaged-live-response.png`）。更长时间/更多提示类型的打包版自动监控仍待继续验证。大厅/房间等无牌桌画面现在返回“未识别到对局牌桌”并显示等待；瞬态读取错误经 3 次连续失败才报错（`tests/test_monitor.py`）。
   - HUD 性能：PP-OCR recognition-only 紧凑 crop + 慢速回退；暖机单帧 `SnapshotBuilder.read` 0.33–0.46s，首次读取 1.39s，冷启动 CLI 到建议 3.77s（此前 19.26s）。
 
 ## 关键文件
@@ -32,7 +32,7 @@
 - `src/mahjong_v2/state/offers.py`：从暗手与按钮语义推断被鸣出/荣和牌的候选集合。
 - `src/mahjong_v2/engine/mortal.py`：Mortal ONNX 动作解码与评估。
 - `src/mahjong_v2/capture.py`、`src/mahjong_v2/cli.py`、`src/mahjong_v2/app.py`：抓屏、命令行、桌面 UI。
-- `tests/`：33 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png` 与 5 张参考项目 demo 截图裁剪）。
+- `tests/`：37 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png` 与 5 张参考项目 demo 截图裁剪）。
 
 ## 继续事项
 

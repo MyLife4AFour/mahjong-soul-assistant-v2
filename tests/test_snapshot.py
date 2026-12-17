@@ -49,6 +49,11 @@ def test_to_mjai() -> None:
     assert to_mjai("7z") == "C"
 
 
+def test_lobby_frame_is_reported_as_no_table(builder: SnapshotBuilder) -> None:
+    with pytest.raises(VisionError, match="未识别到对局牌桌"):
+        builder.read(_load_rgb("game-live-friendlobby-1920.png"))
+
+
 def test_first_turn_snapshot_and_evaluation(
     builder: SnapshotBuilder, engine: MortalSnapshotEngine
 ) -> None:

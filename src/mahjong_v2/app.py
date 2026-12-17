@@ -185,6 +185,8 @@ class MonitorThread(QThread):
             self._status("error", "加载失败", "本地模型加载失败", str(exc))
             return
         self._status("waiting", "等待对局", "等待雀魂对局…", "正在等待雀魂窗口与对局画面。")
+        transient_errors = 0
+        error_reported = False
         while not self._stop.is_set():
             try:
                 capture = capture_game_client()
@@ -193,6 +195,8 @@ class MonitorThread(QThread):
             except CaptureError as exc:
                 message = str(exc)
                 if "找不到雀魂" in message or "无法从雀魂窗口" in message or "窗口尚未显示" in message:
+                    transient_errors = 0
+                    error_reported = False
                     self._status(
                         "waiting",
                         "等待对局",
@@ -200,10 +204,24 @@ class MonitorThread(QThread):
                         "未检测到对局画面，请确认雀魂窗口存在且未最小化。",
                     )
                 else:
-                    self._status("error", "读取失败", "读取雀魂画面失败", message)
+                    transient_errors += 1
+                    if transient_errors >= 3 and not error_reported:
+                        error_reported = True
+                        self._status("error", "读取失败", "读取雀魂画面失败", message)
             except VisionError as exc:
                 message = str(exc)
-                if "未到己方回合" in message or "未识别到对局牌桌" in message:
+                if "未识别到对局牌桌" in message:
+                    transient_errors = 0
+                    error_reported = False
+                    self._status(
+                        "waiting",
+                        "等待对局",
+                        "等待雀魂对局…",
+                        "未检测到对局画面，请确认雀魂窗口存在且未最小化。",
+                    )
+                elif "未到己方回合" in message:
+                    transient_errors = 0
+                    error_reported = False
                     self._status(
                         "waiting",
                         "等待中",
@@ -211,10 +229,18 @@ class MonitorThread(QThread):
                         "自动监控会在出现吃、碰、杠、和牌或立直机会时更新建议。",
                     )
                 else:
-                    self._status("error", "读取失败", "当前牌局无法读取", message)
+                    transient_errors += 1
+                    if transient_errors >= 3 and not error_reported:
+                        error_reported = True
+                        self._status("error", "读取失败", "当前牌局无法读取", message)
             except Exception as exc:  # noqa: BLE001 - keep monitor alive
-                self._status("error", "分析失败", "局面分析失败", str(exc))
+                transient_errors += 1
+                if transient_errors >= 3 and not error_reported:
+                    error_reported = True
+                    self._status("error", "分析失败", "局面分析失败", str(exc))
             else:
+                transient_errors = 0
+                error_reported = False
                 self.analysis_ready.emit(
                     Analysis(
                         state=state,

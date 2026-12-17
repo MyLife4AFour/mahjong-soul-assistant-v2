@@ -268,6 +268,12 @@ class SnapshotBuilder:
         pixel_min = tile_white_min(rgb)
         hand = detect_hand(rgb, self.model, pixel_min=pixel_min)
         dora = detect_dora(rgb, self.model, pixel_min=pixel_min)
+        if not dora:
+            # Lobby, room, loading and result screens have no table at all.
+            # They can contain enough bright UI elements to trigger false hand
+            # detections, so the absence of the dora-indicator panel is the
+            # reliable table signal.
+            raise VisionError("未识别到对局牌桌")
         if not 1 <= len(dora) <= 5:
             raise VisionError(f"宝牌指示牌数量异常: {len(dora)}")
         hud = self.hud.read(rgb)
