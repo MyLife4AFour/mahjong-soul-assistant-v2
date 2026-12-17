@@ -328,6 +328,19 @@ class SnapshotBuilder:
 
     def read(self, rgb: np.ndarray) -> VisibleState:
         height, width = rgb.shape[:2]
+        # Very small windows (for example 1280x720) lose enough tile pixels
+        # that a highlighted tile can fall into a different low-confidence
+        # class.  Normalize those captures to the 1920-wide training scale
+        # before geometry, OCR and tile classification.
+        if width < 1800:
+            target_width = 1920
+            target_height = round(height * target_width / width)
+            rgb = cv2.resize(
+                rgb,
+                (target_width, target_height),
+                interpolation=cv2.INTER_CUBIC,
+            )
+            height, width = rgb.shape[:2]
         pixel_min = tile_white_min(rgb)
         hand = detect_hand(rgb, self.model, pixel_min=pixel_min)
         dora = detect_dora(rgb, self.model, pixel_min=pixel_min)

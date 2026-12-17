@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from PIL import Image
 
 from mahjong_v2.engine import MortalSnapshotEngine
 from mahjong_v2.state.snapshot import SnapshotBuilder
@@ -450,3 +451,30 @@ def test_low_confidence_highlighted_tail_uses_prompt_candidates(
         "pass",
         "chi",
     }
+
+
+def test_small_capture_is_normalized_to_training_scale(
+    builder: SnapshotBuilder,
+) -> None:
+    # A 1280x720 capture has fewer glyph pixels; the builder upscales small
+    # clients to the 1920-wide recognition scale before classifying tiles.
+    image = Image.open(FIXTURES / "game-live-chi-live-1920.png").convert("RGB")
+    small = np.asarray(
+        image.resize((1280, 720), Image.Resampling.LANCZOS)
+    )
+    state = builder.read(small)
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["reaction_tile"] == "6p"
+
+    # The 5+20 call-discard fixture is also reliable after a 1600x900 capture
+    # is normalized before the small meld/glow components are classified.
+    image = Image.open(
+        FIXTURES / "game-live-reference-call-discard-1920.png"
+    ).convert("RGB")
+    mid = np.asarray(
+        image.resize((1600, 900), Image.Resampling.LANCZOS)
+    )
+    state = builder.read(mid)
+    assert state.snapshot["phase"] == "call_discard"
