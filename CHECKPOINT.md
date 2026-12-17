@@ -18,7 +18,7 @@
   - 无摸牌但计时器可见且有自家副露时的 `call_discard`，`last_call` 可用。
   - 非零供托/本场（`hud-honba-kyotaku-1364.png` 实测 1 供托 / 3 本场）。
   - 比赛类型（四人东/四人南）。
-  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。修复后真实对局中捕获的“吃”提示（`live-reaction-110802.png`、`live2-reaction-111655.png`）源码版 UI 显示“跳过”响应建议（`scratch/desktop-v2-live-response-verified.png`）。PyInstaller one-dir 打包已完成（`dist\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`）；打包版截图模式和普通回合自动监控已验证，打包版自动监控也在真实“吃”提示中显示“跳过”（`scratch/desktop-v2-packaged-live-response.png`）。更长时间/更多提示类型的打包版自动监控仍待继续验证。大厅/房间等无牌桌画面现在返回“未识别到对局牌桌”并显示等待；瞬态读取错误经 3 次连续失败才报错（`tests/test_monitor.py`）。
+  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。窗口几何、置顶、透明度（55%–100%）已保存到 QSettings，控制按钮有悬停提示。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。修复后真实对局中捕获的“吃”提示（`live-reaction-110802.png`、`live2-reaction-111655.png`）源码版 UI 显示“跳过”响应建议（`scratch/desktop-v2-live-response-verified.png`）。PyInstaller one-dir 打包已完成（`dist\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`）；打包版截图模式和普通回合自动监控已验证，打包版自动监控也在真实“吃”提示中显示“跳过”（`scratch/desktop-v2-packaged-live-response.png`）。更长时间/更多提示类型的打包版自动监控仍待继续验证。大厅/房间等无牌桌画面现在返回“未识别到对局牌桌”并显示等待；瞬态读取错误经 3 次连续失败才报错（`tests/test_monitor.py`）。
   - HUD 性能：PP-OCR recognition-only 紧凑 crop + 慢速回退；暖机单帧 `SnapshotBuilder.read` 0.33–0.46s，首次读取 1.39s，冷启动 CLI 到建议 3.77s（此前 19.26s）。
 
 ## 关键文件

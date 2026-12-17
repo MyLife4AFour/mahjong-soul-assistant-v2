@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -344,8 +345,24 @@ class MainWindow(QMainWindow):
         self.top_btn.setChecked(bool(self._settings.value("topmost", True, type=bool)))
         self.pause_btn = QPushButton("暂停监控")
         self.pause_btn.setObjectName("PrimaryButton")
+        self.pause_btn.setToolTip("暂停或重新开始自动读取当前牌局")
+        self.top_btn.setToolTip("保持窗口在其他窗口之上")
+        self.opacity_slider = QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(55, 100)
+        self.opacity_slider.setFixedWidth(84)
+        self.opacity_slider.setToolTip("窗口透明度（可按住左右键微调）")
+        self.opacity_label = QLabel("")
+        self.opacity_label.setObjectName("Hint")
+        opacity = int(self._settings.value("opacity", 100, type=int))
+        opacity = max(55, min(100, opacity))
+        self.opacity_slider.setValue(opacity)
+        self._set_opacity(opacity)
+        self.opacity_slider.valueChanged.connect(self._set_opacity)
         controls.addWidget(self.pause_btn)
         controls.addWidget(self.top_btn)
+        controls.addWidget(QLabel("透明"))
+        controls.addWidget(self.opacity_slider)
+        controls.addWidget(self.opacity_label)
         controls.addStretch(1)
         self.clock_label = QLabel("")
         self.clock_label.setObjectName("Hint")
@@ -707,6 +724,12 @@ class MainWindow(QMainWindow):
         if topmost:
             self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
             self.show()
+
+    def _set_opacity(self, value: int) -> None:
+        opacity = max(55, min(100, int(value)))
+        self.setWindowOpacity(opacity / 100.0)
+        self.opacity_label.setText(f"{opacity}%")
+        self._settings.setValue("opacity", opacity)
 
     def _toggle_topmost(self, checked: bool) -> None:
         self._settings.setValue("topmost", checked)
