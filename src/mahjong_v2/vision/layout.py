@@ -824,6 +824,67 @@ _OPPONENT_MELD_REGIONS = {
 }
 
 
+def _low_confidence_kan_tiles(
+    rgb: np.ndarray,
+    model: PjuraModel,
+    low_predictions: Sequence[TileBox],
+) -> list[TileBox]:
+    """Recover a kan whose four faces are partially occluded while animating.
+
+    A freshly completed kan can be drawn under the game's gloss/overlay for
+    a few frames.  All four faces then have similar but weak top-k support;
+    their top-1 labels can even differ.  Only when four consecutive upright
+    boxes all contain the same label in their top-k do we accept them as a
+    kan.  Ordinary tray noise is not consecutive, and the recovered boxes
+    still have to pass ``_group_melds`` together with the confident tiles.
+    """
+
+    candidates = [tile for tile in low_predictions if tile.rotation == 0]
+    recovered: list[TileBox] = []
+    index = 0
+    while index + 4 <= len(candidates):
+        run = candidates[index : index + 4]
+        predictions = [
+            model.predict_topk([_crop_bgr(rgb, tile.box)], top_k=5)[0]
+            for tile in run
+        ]
+        best_code: str | None = None
+        best_confidence = 0.0
+        for first in predictions[0]:
+            values: list[float] = []
+            for row in predictions:
+                matching = next(
+                    (item.confidence for item in row if item.code == first.code),
+                    None,
+                )
+                if matching is None:
+                    break
+                values.append(matching)
+            else:
+                average = sum(values) / len(values)
+                if (
+                    average > best_confidence
+                    and average >= 0.08
+                    and min(values) >= 0.05
+                ):
+                    best_code = first.code
+                    best_confidence = average
+        if best_code is not None:
+            recovered.extend(
+                TileBox(
+                    code=best_code,
+                    confidence=best_confidence,
+                    box=tile.box,
+                    rotation=0,
+                )
+                for tile in run
+            )
+            index += 4
+        else:
+            index += 1
+    return recovered
+
+
 def detect_opponent_melds(
     rgb: np.ndarray,
     model: PjuraModel,
@@ -873,17 +934,26 @@ def detect_opponent_melds(
             min_fill=0.35,
             pixel_min=pixel_min,
         )
-        boxes = sorted(set(upright_boxes) | set(sideways_boxes), key=lambda box: box[0])
-        tiles: list[TileBox] = []
+        # A component caught by the sideways pass must really be landscape.
+        # Otherwise a clipped hand tile next to the tray (wide and short
+        # white component) is pulled in and breaks a valid meld partition.
+        landscape_boxes = [
+            box for box in sideways_boxes if box[2] > box[3] * 1.2
+        ]
+        boxes = sorted(
+            set(upright_boxes) | set(landscape_boxes), key=lambda box: box[0]
+        )
+        all_predictions: list[TileBox] = []
         for box in boxes:
             # A sideways tile needs a 90-degree turn before classification.
             # Upright tiles keep the existing zero-rotation fast path.
             if box[2] > box[3] * 1.2:
-                predictions = _predict_rotations(
+                rotation_predictions = _predict_rotations(
                     model, rotated_rgb, box, (90, 270)
                 )
                 rotation, prediction = max(
-                    predictions.items(), key=lambda item: item[1].confidence
+                    rotation_predictions.items(),
+                    key=lambda item: item[1].confidence,
                 )
                 prediction = TileBox(
                     code=prediction.code,
@@ -893,18 +963,46 @@ def detect_opponent_melds(
                 )
             else:
                 prediction = classify_upright(rotated_rgb, model, [box])[0]
-            if prediction.confidence < 0.35:
-                continue
-            tiles.append(prediction)
-        tiles.sort(key=lambda tile: tile.box[0])
+            all_predictions.append(prediction)
+        all_predictions.sort(key=lambda tile: tile.box[0])
         # These regions also contain avatars, tile backs and UI fragments that
         # can occasionally be classified as a single honour tile.  Accept only
         # a clean partition into complete melds.
-        if tiles:
+        candidates: list[tuple[tuple[TileBox, ...], ...]] = []
+        high = [tile for tile in all_predictions if tile.confidence >= 0.35]
+        relaxed = [
+            tile for tile in all_predictions if tile.confidence >= 0.10
+        ]
+        for tile_set in (high, relaxed):
+            if not tile_set:
+                continue
             try:
-                result[seat] = _group_melds(tiles)
+                candidates.append(_group_melds(tile_set))
             except VisionError:
-                result[seat] = ()
+                continue
+        if high != all_predictions:
+            low_predictions = [
+                tile for tile in all_predictions if tile.confidence < 0.35
+            ]
+            recovered = _low_confidence_kan_tiles(
+                rotated_rgb, model, low_predictions
+            )
+            if recovered:
+                try:
+                    candidates.append(
+                        _group_melds(
+                            sorted(
+                                high + recovered, key=lambda tile: tile.box[0]
+                            )
+                        )
+                    )
+                except VisionError:
+                    pass
+        if candidates:
+            result[seat] = max(
+                candidates,
+                key=lambda groups: sum(len(group) for group in groups),
+            )
     return tuple(result)
 
 

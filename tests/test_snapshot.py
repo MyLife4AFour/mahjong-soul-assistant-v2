@@ -577,6 +577,42 @@ def test_left_pon_and_kan_are_grouped_together(
     assert evaluation.legal_count > 0
 
 
+def test_low_confidence_occluded_kan_is_recovered(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # During the open-kan animation the four 2p faces in the left tray are
+    # washed out; their top-1 labels are weak and one is even wrong.  All four
+    # still share 2p among their top-k labels and must be recovered as a kan,
+    # otherwise the snapshot has two dora indicators but no kan and the engine
+    # rejects it with "dora/kan mismatch".
+    state = builder.read(_load_rgb("game-live-left-kan-lowconf-1920.png"))
+    assert state.snapshot["phase"] == "draw"
+    left_melds = state.snapshot["melds"][3]
+    assert [meld["type"] for meld in left_melds] == ["pon", "ankan"]
+    assert left_melds[1]["consumed"] == ["2p", "2p", "2p", "2p"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+
+
+def test_partially_confident_kan_is_recovered(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The next retry of the same animation has two upright 2p faces above
+    # the normal confidence floor and two below it.  All four tiles still
+    # have 2p as their top-1 label.  They must be grouped as one kan; simply
+    # lowering the threshold also pulled in a clipped hand tile unless the
+    # sideways pass keeps only genuinely landscape boxes.
+    state = builder.read(_load_rgb("game-live-left-kan-partial-1920.png"))
+    assert state.snapshot["phase"] == "draw"
+    left_melds = state.snapshot["melds"][3]
+    assert [meld["type"] for meld in left_melds] == ["pon", "ankan"]
+    assert left_melds[1]["consumed"] == ["2p", "2p", "2p", "2p"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+
+
 def test_sideways_fourth_tile_is_an_open_kan_event() -> None:
     upright = (60, 90)
     upright_tiles = [
