@@ -30,7 +30,7 @@ from mahjong_v2.vision.layout import (
 )
 from mahjong_v2.vision.pjura import PjuraModel
 from mahjong_v2.vision.reaction import find_highlighted_discard
-from mahjong_v2.vision.riichi import detect_riichi_sticks
+from mahjong_v2.vision.riichi import detect_riichi
 from .offers import base_code, reaction_candidates
 
 
@@ -432,7 +432,10 @@ class SnapshotBuilder:
             min_confidence=0.05 if actions else 0.20,
             used_counts=visible_counts,
         )
-        riichi = detect_riichi_sticks(rgb)
+        # Opponents come from the centre sticks; own riichi also accepts a
+        # sideways riichi declaration discard in our river (our own stick can
+        # use a different cosmetic).
+        riichi = detect_riichi(rgb, rivers)
         concealed_count = 13 - 3 * len(self_melds)
 
         if draw is not None:

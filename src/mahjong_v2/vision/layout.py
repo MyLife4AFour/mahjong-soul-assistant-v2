@@ -111,6 +111,10 @@ _RIVER_REF_HEIGHT = 768.0
 _GRID_CROP_SCALE = 0.55
 _GRID_RED_CROP_SCALE = 0.75
 _GRID_OCCUPANCY = 0.35
+# Own-river sideways riichi tile: see ``_is_own_sideways_box``.
+_OWN_SIDEWAYS_MIN_WIDTH_PITCH = 1.15
+_OWN_SIDEWAYS_MIN_ASPECT = 1.19
+_OWN_SIDEWAYS_MAX_HEIGHT_PITCH = 0.98
 
 _HONORS = {"1z": "E", "2z": "S", "3z": "W", "4z": "N", "5z": "P", "6z": "F", "7z": "C"}
 
@@ -487,6 +491,41 @@ def _refine_grid_crop(
     return rotated[y0:y1, x0:x1], (x0, y0, x1 - x0, y1 - y0)
 
 
+def _is_own_sideways_box(
+    box: tuple[int, int, int, int], pitch: float, row_pitch: float
+) -> bool:
+    """Whether a refined own-river component is a sideways riichi tile.
+
+    A riichi declaration discard lies on its side in the declaring player's
+    river.  In the unrotated seat-0 grid its white body is therefore about
+    one normal tile *height* wide (roughly 1.2 column pitches) and only one
+    tile *width* tall, whereas an upright tile is about one pitch wide and
+    not wider than tall.  Measurements in the real 1920x1080 game fixtures:
+    upright self-river components are 58-65 px wide at a 62.55 px pitch
+    (<= 1.04 pitch) with aspect <= 1.07.  Bottom-panel UI tiles clipped by
+    the refinement window overlap empty own-river rows in the left-kan
+    fixtures as 78x72 (aspect 1.08, height 1.05 row pitches) and 78x68
+    (aspect 1.15, height 0.99 row pitches); the pitch/aspect/height floors
+    keep those out.  The closest one (78x68) sits at aspect 1.147, 3.6%
+    below the 1.19 floor, while the widest upright component is at 1.07.
+    The reference own-riichi measurement is 57 px at a 44.5 px pitch
+    (1.28 pitch, aspect 1.27, height 0.92 row pitches); our
+    clearly-SYNTHETIC rotated 1920 tile is 76x60 at pitch 62.55 / row
+    68.87 (aspect 1.27, height 0.87 row pitches).  Both pass with margin.
+
+    ``box`` is the padded box returned by :func:`_refine_grid_crop` (2 px
+    padding per side); the padding is removed before comparing.
+    """
+
+    width = box[2] - 4
+    height = box[3] - 4
+    return (
+        width >= _OWN_SIDEWAYS_MIN_WIDTH_PITCH * pitch
+        and width >= _OWN_SIDEWAYS_MIN_ASPECT * height
+        and height <= _OWN_SIDEWAYS_MAX_HEIGHT_PITCH * row_pitch
+    )
+
+
 def detect_rivers(
     rgb: np.ndarray,
     model: PjuraModel,
@@ -502,7 +541,10 @@ def detect_rivers(
     glow merges with the tile.  The game's own layout is a regular grid per
     seat, so slot centers are derived from the reference 1366x768 grid and
     scaled to the current client size.  Every occupied slot is classified
-    upright after rotating the seat ROI to face the viewer.
+    upright after rotating the seat ROI to face the viewer.  Our own river
+    also recognises a sideways riichi declaration tile by its wide white
+    body, reads it after a quarter turn and records that turn in
+    ``TileBox.rotation`` (90 or 270); all other tiles keep rotation 0.
     """
 
     height, width = rgb.shape[:2]
@@ -605,33 +647,94 @@ def detect_rivers(
                 )
         if not occupied:
             continue
+
+        # Our own riichi declaration discard lies sideways in our river.  In
+        # the unrotated seat-0 grid its white face is about one tile pitch
+        # wide and about one tile width tall; upright tiles never are.  Only
+        # our own river uses this shape signal: opponent riichi is reported
+        # from the centre sticks, and their river labels keep the old path.
+        own_sideways: set[int] = set()
+        if seat == 0:
+            for item in occupied:
+                if item[4] is not None and _is_own_sideways_box(
+                    item[4], abs(columns_x), abs(rows_y)
+                ):
+                    own_sideways.add(id(item))
+
         top_k = 8 if constrain else 1
         slot_predictions = model.predict_topk(
             [item[0] for item in occupied], top_k=top_k
         )
         refined_items = [item for item in occupied if item[1] is not None]
-        refined_predictions = (
-            model.predict_topk(
-                [item[1] for item in refined_items], top_k=top_k
+        upright_items = [
+            item for item in refined_items if id(item) not in own_sideways
+        ]
+        sideways_items = [
+            item for item in refined_items if id(item) in own_sideways
+        ]
+        # Maps id(item) -> (rotation applied to the refined crop, predictions).
+        refined_by_id: dict[int, tuple[int, list[TilePrediction]]] = {}
+        if upright_items:
+            upright_predictions = model.predict_topk(
+                [item[1] for item in upright_items], top_k=top_k
             )
-            if refined_items
-            else []
-        )
-        refined_by_id = {
-            id(item): prediction
-            for item, prediction in zip(refined_items, refined_predictions)
+            for item, options in zip(upright_items, upright_predictions):
+                refined_by_id[id(item)] = (0, options)
+        # pjura remains fairly confident on a rotated tile read upright, so
+        # only the sideways shape flag decides that the tile is rotated; the
+        # upright 0-degree path must not win for those slots.  Try both
+        # quarter turns and keep whichever reads the tile better.
+        sideways_predictions: dict[int, dict[int, list[TilePrediction]]] = {
+            id(item): {} for item in sideways_items
         }
+        for tile_rotation in (90, 270):
+            if not sideways_items:
+                break
+            rotated_predictions = model.predict_topk(
+                [_rotate_bgr(item[1], tile_rotation) for item in sideways_items],
+                top_k=top_k,
+            )
+            for item, options in zip(sideways_items, rotated_predictions):
+                sideways_predictions[id(item)][tile_rotation] = options
+        for item in sideways_items:
+            by_rotation = sideways_predictions[id(item)]
+            best_rotation = max(
+                (90, 270),
+                key=lambda rotation: (
+                    by_rotation[rotation][0].confidence
+                    if by_rotation[rotation]
+                    else -1.0
+                ),
+            )
+            refined_by_id[id(item)] = (
+                best_rotation,
+                by_rotation[best_rotation],
+            )
+
         for item, slot_options in zip(occupied, slot_predictions):
-            refined_options = refined_by_id.get(id(item), [])
+            refined = refined_by_id.get(id(item))
+            refined_options: list[TilePrediction] = (
+                refined[1] if refined is not None else []
+            )
+            refined_rotation = refined[0] if refined is not None else 0
+            sideways = id(item) in own_sideways
             if not constrain:
-                prediction = slot_options[0]
-                local_box = item[3]
-                if (
-                    refined_options
-                    and refined_options[0].confidence > prediction.confidence
-                ):
+                if sideways:
+                    # The fixed slot crop clips the wide tile; only the
+                    # rotated refined component is a trustworthy face.
                     prediction = refined_options[0]
                     local_box = item[4]
+                    local_rotation = refined_rotation
+                else:
+                    prediction = slot_options[0]
+                    local_box = item[3]
+                    if (
+                        refined_options
+                        and refined_options[0].confidence > prediction.confidence
+                    ):
+                        prediction = refined_options[0]
+                        local_box = item[4]
+                    local_rotation = 0
                 fallback = False
             else:
                 def select(options: Sequence[TilePrediction]) -> tuple[TilePrediction, int] | None:
@@ -641,9 +744,10 @@ def detect_rivers(
                     return None
 
                 candidates: list[tuple[TilePrediction, int, tuple[int, int, int, int]]] = []
-                slot_choice = select(slot_options)
-                if slot_choice is not None:
-                    candidates.append((slot_choice[0], slot_choice[1], item[3]))
+                if not sideways:
+                    slot_choice = select(slot_options)
+                    if slot_choice is not None:
+                        candidates.append((slot_choice[0], slot_choice[1], item[3]))
                 refined_choice = select(refined_options)
                 if refined_choice is not None:
                     candidates.append((refined_choice[0], refined_choice[1], item[4]))
@@ -652,6 +756,7 @@ def detect_rivers(
                 prediction, rank, local_box = max(
                     candidates, key=lambda candidate: candidate[0].confidence
                 )
+                local_rotation = refined_rotation if sideways else 0
                 fallback = rank > 0
                 if fallback and prediction.confidence < min(min_confidence, 0.05):
                     continue
@@ -681,7 +786,7 @@ def detect_rivers(
                         original_box[2],
                         original_box[3],
                     ),
-                    rotation=0,
+                    rotation=local_rotation,
                 )
             )
     return tuple(tuple(river) for river in rivers)

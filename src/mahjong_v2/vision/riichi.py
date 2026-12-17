@@ -1,13 +1,21 @@
-"""Detect accepted riichi sticks on the centre board.
+"""Detect accepted riichi declarations for all four seats.
 
 Mahjong Soul shows each accepted riichi deposit as a white bar with a red dot
 in front of the declaring seat.  The four fixed zones are measured on a
 1366x768 client and scaled to the captured frame.  The red dot is required so
 that the light-coloured border of the centre widget is not mistaken for a
 stick.
+
+Our own riichi stick can use a different cosmetic (for example a coloured
+baton), so our own state is additionally read from the sideways riichi
+declaration discard in our river.  ``detect_rivers`` marks that tile with a
+quarter-turn in ``TileBox.rotation``; :func:`detect_riichi` combines both
+signals.
 """
 
 from __future__ import annotations
+
+from typing import Any, Iterable, Sequence
 
 import cv2
 import numpy as np
@@ -90,4 +98,35 @@ def detect_riichi_sticks(rgb: np.ndarray) -> tuple[bool, bool, bool, bool]:
                 present = True
                 break
         found.append(present)
+    return tuple(found)  # type: ignore[return-value]
+
+
+def own_riichi_from_river(river: Iterable[Any]) -> bool:
+    """Whether our own river contains a sideways riichi declaration tile.
+
+    ``detect_rivers`` sets ``TileBox.rotation`` to 90 or 270 only for an
+    own-river tile whose white body has the wide sideways shape; upright
+    tiles keep rotation 0.
+    """
+
+    return any(
+        int(getattr(tile, "rotation", 0) or 0) in (90, 270) for tile in river
+    )
+
+
+def detect_riichi(
+    rgb: np.ndarray,
+    rivers: Sequence[Sequence[Any]] | None = None,
+) -> tuple[bool, bool, bool, bool]:
+    """Return riichi state for (self, right, top, left).
+
+    Opponents are read only from the red-dotted sticks on the centre board.
+    Our own state is true when either our stick is visible or our own river
+    holds a sideways declaration tile.  Passing ``rivers=None`` keeps the
+    stick-only behaviour of :func:`detect_riichi_sticks`.
+    """
+
+    found = list(detect_riichi_sticks(rgb))
+    if rivers and not found[0]:
+        found[0] = own_riichi_from_river(rivers[0])
     return tuple(found)  # type: ignore[return-value]
