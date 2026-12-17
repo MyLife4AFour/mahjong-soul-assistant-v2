@@ -137,8 +137,22 @@ class PjuraModel:
     def predict(self, crops_bgr: Sequence[np.ndarray]) -> list[TilePrediction]:
         """Classify tile face crops in one batch."""
 
+        return [options[0] for options in self.predict_topk(crops_bgr, top_k=1)]
+
+    def predict_topk(
+        self, crops_bgr: Sequence[np.ndarray], *, top_k: int = 5
+    ) -> list[list[TilePrediction]]:
+        """Classify crops and return the highest-probability tile options.
+
+        Red-five recolouring is applied to every five option from the crop's
+        own colour, so callers doing tile-count reasoning can keep the colour
+        decision independent of the selected rank.
+        """
+
         if not crops_bgr:
             return []
+        if top_k < 1:
+            raise ValueError("top_k must be positive")
         batch = np.stack([preprocess_tile(crop) for crop in crops_bgr], axis=0)
         logits = self._session.run(None, {MODEL_INPUT: batch})[0]
         logits = np.asarray(logits, dtype=np.float64)
@@ -146,24 +160,30 @@ class PjuraModel:
         exp = np.exp(shifted)
         probs = exp / exp.sum(axis=1, keepdims=True)
         order = np.argsort(probs, axis=1)
-        top2 = order[:, -2:]
-        results: list[TilePrediction] = []
-        for crop, row, top in zip(crops_bgr, probs, top2):
-            best = int(top[1])
-            second = int(top[0])
-            label = self.id2label[best]
-            base_code = map_base_label(label)
-            is_five = base_code in {"5m", "5p", "5s"}
-            red = bool(is_five and _red_fraction(crop) >= RED_FIVE_THRESHOLD)
-            code = ("0" + base_code[1]) if red else base_code
-            results.append(
-                TilePrediction(
-                    code=code,
-                    base_code=base_code,
-                    label=label,
-                    red=red,
-                    confidence=float(row[best]),
-                    margin=float(row[best] - row[second]),
+        results: list[list[TilePrediction]] = []
+        k = min(top_k, probs.shape[1])
+        for crop, row, ranked in zip(crops_bgr, probs, order):
+            best = int(ranked[-1])
+            second = int(ranked[-2])
+            red = _red_fraction(crop) >= RED_FIVE_THRESHOLD
+            options: list[TilePrediction] = []
+            for position in range(k):
+                index = int(ranked[-1 - position])
+                label = self.id2label[index]
+                base_code = map_base_label(label)
+                is_five = base_code in {"5m", "5p", "5s"}
+                code = ("0" + base_code[1]) if is_five and red else base_code
+                options.append(
+                    TilePrediction(
+                        code=code,
+                        base_code=base_code,
+                        label=label,
+                        red=bool(is_five and red),
+                        confidence=float(row[index]),
+                        margin=float(row[index] - row[second])
+                        if index != second
+                        else float(row[index] - row[best]),
+                    )
                 )
-            )
+            results.append(options)
         return results

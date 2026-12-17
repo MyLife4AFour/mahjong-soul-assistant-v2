@@ -13,7 +13,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import cv2
 import numpy as np
@@ -493,6 +493,7 @@ def detect_rivers(
     *,
     pixel_min: int = _WHITE_MIN,
     min_confidence: float = _DEFAULT_MIN_SCORE,
+    used_counts: Mapping[str, int] | None = None,
 ) -> tuple[tuple[TileBox, ...], ...]:
     """Read the four rivers from the normalized Mahjong Soul slot grids.
 
@@ -507,6 +508,8 @@ def detect_rivers(
     height, width = rgb.shape[:2]
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     rivers: list[list[TileBox]] = [[], [], [], []]
+    constrain = used_counts is not None
+    local_counts = dict(used_counts or {})
     for seat in range(4):
         config = _RIVER_GRIDS[seat]
         roi_x0, roi_y0, roi_x1, roi_y1 = _rect(config["rect"], width, height)
@@ -602,10 +605,15 @@ def detect_rivers(
                 )
         if not occupied:
             continue
-        slot_predictions = model.predict([item[0] for item in occupied])
+        top_k = 8 if constrain else 1
+        slot_predictions = model.predict_topk(
+            [item[0] for item in occupied], top_k=top_k
+        )
         refined_items = [item for item in occupied if item[1] is not None]
         refined_predictions = (
-            model.predict([item[1] for item in refined_items])
+            model.predict_topk(
+                [item[1] for item in refined_items], top_k=top_k
+            )
             if refined_items
             else []
         )
@@ -613,22 +621,50 @@ def detect_rivers(
             id(item): prediction
             for item, prediction in zip(refined_items, refined_predictions)
         }
-        for item, slot_prediction in zip(occupied, slot_predictions):
-            prediction = slot_prediction
-            local_box = item[3]
-            refined_prediction = refined_by_id.get(id(item))
-            if (
-                refined_prediction is not None
-                and refined_prediction.confidence > slot_prediction.confidence
-            ):
-                prediction = refined_prediction
-                local_box = item[4]
+        for item, slot_options in zip(occupied, slot_predictions):
+            refined_options = refined_by_id.get(id(item), [])
+            if not constrain:
+                prediction = slot_options[0]
+                local_box = item[3]
+                if (
+                    refined_options
+                    and refined_options[0].confidence > prediction.confidence
+                ):
+                    prediction = refined_options[0]
+                    local_box = item[4]
+                fallback = False
+            else:
+                def select(options: Sequence[TilePrediction]) -> tuple[TilePrediction, int] | None:
+                    for rank, option in enumerate(options):
+                        if local_counts.get(_base_code(option.code), 0) < 4:
+                            return option, rank
+                    return None
+
+                candidates: list[tuple[TilePrediction, int, tuple[int, int, int, int]]] = []
+                slot_choice = select(slot_options)
+                if slot_choice is not None:
+                    candidates.append((slot_choice[0], slot_choice[1], item[3]))
+                refined_choice = select(refined_options)
+                if refined_choice is not None:
+                    candidates.append((refined_choice[0], refined_choice[1], item[4]))
+                if not candidates:
+                    continue
+                prediction, rank, local_box = max(
+                    candidates, key=lambda candidate: candidate[0].confidence
+                )
+                fallback = rank > 0
+                if fallback and prediction.confidence < min(min_confidence, 0.05):
+                    continue
             code = prediction.base_code
             if code in {"5m", "5p", "5s"}:
                 if _bgr_red_fraction(item[2]) >= RED_FIVE_THRESHOLD:
                     code = "0" + code[1]
             if prediction.confidence < min_confidence:
-                continue
+                if not (constrain and fallback):
+                    continue
+            if constrain:
+                counted = _base_code(code)
+                local_counts[counted] = local_counts.get(counted, 0) + 1
             original_box = _map_rotated_roi_box(
                 local_box,
                 roi_x1 - roi_x0,
@@ -669,17 +705,23 @@ def _is_chi(codes: Sequence[str]) -> bool:
 
 
 def _group_melds(tiles: Sequence[TileBox]) -> tuple[tuple[TileBox, ...], ...]:
-    """Partition own meld tiles, left to right, into valid three-tile melds.
+    """Partition meld tiles, left to right, into valid melds.
 
     Each coloured call group is laid out left to right.  A merged mask may
     contain several tiles, so the split boxes are already individual tiles
-    by the time they reach this function.  Only chi and pon are handled for
-    now; four-tile kans need additional orientation/visibility evidence.
+    by the time they reach this function.  Four identical tiles form a kan;
+    other groups of three are chi or pon.
     """
 
     def search(start: int) -> tuple[tuple[TileBox, ...], ...] | None:
         if start == len(tiles):
             return ()
+        if start + 4 <= len(tiles):
+            group = tuple(tiles[start : start + 4])
+            if len({_base_code(tile.code) for tile in group}) == 1:
+                rest = search(start + 4)
+                if rest is not None:
+                    return (group,) + rest
         group = tuple(tiles[start : start + 3])
         if len(group) == 3:
             codes = [tile.code for tile in group]
@@ -746,7 +788,7 @@ def detect_self_melds(
     hand_geometry: Sequence[tuple[int, int, int, int]] | None = None,
     pixel_min: int = _WHITE_MIN,
 ) -> tuple[tuple[TileBox, ...], ...]:
-    """Read the player's own meld tray (chi/pon only at present)."""
+    """Read the player's own meld tray (chi/pon/kan)."""
 
     height, width = rgb.shape[:2]
     if hand_geometry is None:
@@ -776,7 +818,9 @@ def detect_self_melds(
 _OPPONENT_MELD_REGIONS = {
     1: ((0.75988, 0.0, 0.89165, 0.44531), 270),
     2: ((0.17570, 0.0, 0.37848, 0.10156), 180),
-    3: ((0.02196, 0.53385, 0.15007, 0.92838), 90),
+    # A player with three or four melds (especially pon + kan) reaches
+    # farther upward than the original reference rectangle allowed.
+    3: ((0.02196, 0.48, 0.15007, 0.92838), 90),
 }
 
 
@@ -789,7 +833,7 @@ def detect_opponent_melds(
     """Read open melds of the three opponents from the standard table layout.
 
     The meld trays are rotated so that every tile is upright for the
-    classifier.  Only three-tile melds (chi/pon) are supported for now.  The
+    classifier.  Chi, pon and four-identical-tile kans are supported.  The
     regions are shared by the 1366x768 and 1920x1080 client layouts.
     """
 
@@ -807,7 +851,9 @@ def detect_opponent_melds(
         boxes = _white_components(
             rotated_rgb,
             (0.0, 0.0, 1.0, 1.0),
-            min_width=max(16, int(0.03 * width)),
+            # Tiles in a tall left tray can be slightly narrower than a
+            # single open tile; excluding them breaks a pon + kan group.
+            min_width=max(16, int(0.025 * width)),
             max_width=max(48, int(0.08 * width)),
             min_height=max(30, int(0.065 * height)),
             max_height=max(60, int(0.13 * height)),
@@ -822,10 +868,9 @@ def detect_opponent_melds(
             tiles.append(prediction)
         tiles.sort(key=lambda tile: tile.box[0])
         # These regions also contain avatars, tile backs and UI fragments that
-        # can occasionally be classified as a single honour tile.  A visible
-        # open meld is always a complete group of three (four-tile kans are
-        # not supported yet), so only accept a clean partition.
-        if tiles and len(tiles) % 3 == 0:
+        # can occasionally be classified as a single honour tile.  Accept only
+        # a clean partition into complete melds.
+        if tiles:
             try:
                 result[seat] = _group_melds(tiles)
             except VisionError:

@@ -508,3 +508,48 @@ def test_result_screen_is_reported_as_no_table(
     # waiting instead of flashing a read error in the monitor UI.
     with pytest.raises(VisionError, match="未识别到对局牌桌"):
         builder.read(_load_rgb("game-live-result-1364.png"))
+
+
+def test_opponent_ankan_is_emitted_and_visible_counts_stay_physical(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # Left opponent has an ankan of 2p and two dora indicators.  All four
+    # copies are consumed by the kan, so a 2p in the river must be re-read as
+    # a different visible tile instead of producing a fifth copy.
+    state = builder.read(_load_rgb("game-live-left-ankan-1920.png"))
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["melds"][3] == [
+        {
+            "type": "ankan",
+            "actor": 3,
+            "consumed": ["2p", "2p", "2p", "2p"],
+        }
+    ]
+    assert [item["tile"] for item in state.snapshot["rivers"][3]] == [
+        "F",
+        "4p",
+        "S",
+        "2m",
+        "3p",
+    ]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count == 2
+    assert evaluation.best.semantic == "pass"
+
+
+def test_left_pon_and_kan_are_grouped_together(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The enlarged left-tray region also covers a third 1s tile which is
+    # slightly narrower than the old component filter allowed.
+    state = builder.read(_load_rgb("game-live-left-pon-kan-1920.png"))
+    assert state.snapshot["phase"] == "draw"
+    left_melds = state.snapshot["melds"][3]
+    assert [meld["type"] for meld in left_melds] == ["pon", "ankan"]
+    assert left_melds[0]["pai"] == "1s"
+    assert left_melds[1]["consumed"] == ["2p", "2p", "2p", "2p"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0

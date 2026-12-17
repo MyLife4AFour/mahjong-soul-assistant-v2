@@ -7,13 +7,13 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **44 passed**（约 15 秒），以下功能均已覆盖测试：
+- 最新验证：`pytest -q` → **46 passed**（约 15 秒），以下功能均已覆盖测试：
   - 小分辨率帧识别前会归一化到 1920 宽；1280×720/1600×900 的实时吃牌与 call-discard 场景通过回归（`test_small_capture_is_normalized_to_training_scale`）。仅荣和提示（动作裁剪为 `win`）可解析真实荣和+吃帧的 6m 目标并交由 Mortal 得出荣和（`test_win_only_prompt_resolves_ron_target`）；结算画面正确归类为无牌桌（`test_result_screen_is_reported_as_no_table`，fixture `game-live-result-1364.png`）。
-  - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、5 帧失败**（自家副露动画过渡 4、未到己方回合 1），结果见 `scratch/userdata_scan_final2.json`；该语料不纳入测试套件。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）。
+  - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、157 帧可完整通过 Mortal 引擎**；失败 9 帧 = 自家副露动画过渡 4、对手杠过渡动画中 2p 被遮挡/低置信 4、未到己方回合 1（结果见 `scratch/userdata_scan_kan2.json`；该语料不纳入测试套件）。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）。
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
   - 手牌、宝牌、四家牌河（4×6 槽位网格 + 牌面组件精修）、自家吃/碰（含重叠组件拆分）、吃牌响应、碰牌响应及唯一来源推断。
-  - 对手副露：按参考 1366/1920 三段边家副露区旋转后用 pjura 分类；左家三张發碰已由参考截图 fixture `game-live-reference-reaction-1920.png` 验证并进入 Mortal 快照。右/上家区域逻辑相同但暂无真实 fixture；单帧对手碰的 target 目前是占位合法值。
+  - 对手副露：按参考 1366/1920 三段边家副露区旋转后用 pjura 分类；左家三张發碰已由参考截图 fixture `game-live-reference-reaction-1920.png` 验证并进入 Mortal 快照。左家多副露（1s 碰 + 2p 暗杠）与单独 2p 暗杠已完成：`game-live-left-ankan-1920.png`（同时验证牌河 2p 按已见四张约束改读 4p）和 `game-live-left-pon-kan-1920.png`；左家区域已向上扩大并允许略窄的牌组件。右/上家区域逻辑相同但暂无真实 fixture；单帧对手碰的 target 目前是占位合法值。
   - 立直棒：`vision/riichi.py` 按 1366/768 的四个固定区检测默认样式白色棒，并要求棒内存在红色圆点；`game-live-reference-opponent-riichi-1920.png` 的右家立直已验证，中心亮边框等假阳性被红点条件过滤。自家立直/非默认立直棒尚未实现。
   - 响应目标：`vision/reaction.py` 的 `find_highlighted_discard` 对三家河尾（最后一张）计算绿色高亮环像素并选最强目标，支持限定座位和候选牌集合；单一 `chi` 提示只检查左家河尾，且高亮目标必须属于按钮语义与暗手推得的候选牌集合，避免非候选河尾的更强高亮抢占。`game-live-1920-chi`（左家河尾 5p）、`game-live-pon-1364`（上家河尾 5z）、`game-live-reference-reaction-1920`（左家河尾 3s，参考面板“吃 三索”）、真实捕获 `game-live-chi-live-1920`（左家河尾 6p）均验证；河牌读取已改为 4×6 槽位网格（0/270/180/90 旋转）+ 最近白色牌面组件精修，`game-live-ron-chi-1920` 的河尾 6m 与荣和约束修正继续通过。响应按钮颜色用 hue 区分 `win`/`reach`（reach 为橙色 hue≥7），`test_reach_prompt_is_not_reported_as_a_win_prompt` 验证立直提示不会被当作和牌。`state/offers.py` 的暗手候选约束（吃/碰/杠/荣和）会校验或修正高亮结果：真实“吃+和”帧 `game-live-ron-chi-1920` 中河牌检测误报尾部 4z，按吃+荣和的交集中的 6m 修正目标河尾并得到荣和推荐（`test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints`）。未测量色/通用 `prompt` 鸣牌按钮（例如杠）按吃/碰/杠候选并集推断，再由 Mortal 的合法动作掩码裁决；`test_generic_call_prompt_allows_chi_pon_and_kan_candidates` 与 `test_generic_call_prompt_uses_engine_legal_actions` 覆盖，UI 对暗杠/加杠/立直/自摸显示对应提示。
   - 摸牌判断（任意位置升高牌 + 右端空位）、行动计时器（含 `5+20` 这类带奖励秒数的房间倒计时；只取 `+` 前的实时秒数，修复漏判 `call_discard`）。
@@ -34,14 +34,14 @@
 - `src/mahjong_v2/state/offers.py`：从暗手与按钮语义推断被鸣出/荣和牌的候选集合。
 - `src/mahjong_v2/engine/mortal.py`：Mortal ONNX 动作解码与评估。
 - `src/mahjong_v2/capture.py`、`src/mahjong_v2/cli.py`、`src/mahjong_v2/app.py`：抓屏、命令行、桌面 UI。
-- `tests/`：40 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png` 与 5 张参考项目 demo 截图裁剪）。
+- `tests/`：46 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png` 与参考项目 demo 截图裁剪）。
 
 ## 继续事项
 
 1. 先跑一次 `pytest -q` 确认环境；查看 `git log`/`git status`。
-2. 对手副露：补齐右家/上家、多副露、杠的可靠标准模式 fixture；推断对手副露被叫牌来源（当前碰的 target 为占位）。
-3. 四张杠（自家 ankan/kakan/daiminkan）与杠后宝牌/岭上处理。
-4. 大明杠/四张杠（含事件构造）fixture 与端到端验证；多个对手河牌同时有响应时的高亮/箭头联合判定；自家立直与立直时横置牌。
+2. 对手副露：已支持左家多副露与暗杠；仍需右家/上家、自家暗杠、加杠/大明杠及更稳定动画帧。推断对手副露被叫牌来源（当前碰的 target 为占位）。
+3. 杠的完整类型：当前已实现并测试自家/对手四张同牌 ankan 事件与牌河可见计数约束；还需要 kakan/daiminkan 事件构造、杠后岭上/吃碰杠响应、以及杠过渡动画中的稳定识别。
+4. 大明杠/加杠反应 fixture 与端到端验证；多个对手河牌同时有响应时的高亮/箭头联合判定；自家立直与立直时横置牌。
 5. 立直状态（自身/对手）、立直后见逃/临时振听、对手鸣牌、累计状态与回复。
 6. 真实碰/杠/荣和提示的连续监控验收、打包版自动监控实时响应的长效验证。最终 E 盘安装与桌面快捷方式更新已完成（见顶部“安装”条目）。
 7. 当前 HUD 的快速路径已使用 recognition-only OCR 并保留检测回退；继续获取 1364/1920 标准模式 fixture，并注意 `game-step-now.png` 本身是“宝牌双刃”活动模式（额外宝牌，不能直接做 Mortal 端到端样本）。

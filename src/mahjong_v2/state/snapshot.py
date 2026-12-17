@@ -67,6 +67,10 @@ def _deaka_mjai(code: str) -> str:
 
 def _meld_event(group: Sequence[TileBox]) -> dict[str, Any]:
     codes = [to_mjai(tile.code) for tile in group]
+    if len(codes) == 4:
+        if len({_deaka_mjai(code) for code in codes}) != 1:
+            raise VisionError("四张副露牌型异常")
+        return {"type": "ankan", "actor": 0, "consumed": codes}
     if len(codes) == 3:
         kind = "pon" if len({_deaka_mjai(code) for code in codes}) == 1 else "chi"
         # Our own chi can only come from the left player.  For pon the exact
@@ -85,6 +89,10 @@ def _meld_event(group: Sequence[TileBox]) -> dict[str, Any]:
 
 def _opponent_meld_event(seat: int, group: Sequence[TileBox]) -> dict[str, Any]:
     codes = [to_mjai(tile.code) for tile in group]
+    if len(codes) == 4:
+        if len({_deaka_mjai(code) for code in codes}) != 1:
+            raise VisionError("对手四张副露牌型异常")
+        return {"type": "ankan", "actor": seat, "consumed": codes}
     if len(codes) != 3:
         raise VisionError("对手四张副露（杠）暂未支持")
     kind = "pon" if len({_deaka_mjai(code) for code in codes}) == 1 else "chi"
@@ -363,6 +371,18 @@ class SnapshotBuilder:
         opponent_melds = detect_opponent_melds(
             rgb, self.model, pixel_min=pixel_min
         )
+        visible_counts: Counter[str] = Counter()
+        for tile in hand:
+            visible_counts[base_code(to_mjai(tile.code))] += 1
+        for tile in dora:
+            visible_counts[base_code(to_mjai(tile.code))] += 1
+        for group in self_melds:
+            for tile in group:
+                visible_counts[base_code(to_mjai(tile.code))] += 1
+        for seat in (1, 2, 3):
+            for group in opponent_melds[seat]:
+                for tile in group:
+                    visible_counts[base_code(to_mjai(tile.code))] += 1
         melds: list[list[dict[str, Any]]] = [
             [_meld_event(group) for group in self_melds],
         ] + [
@@ -392,6 +412,7 @@ class SnapshotBuilder:
             # lot.  Only reaction frames need the relaxed threshold; the
             # candidate set from buttons + hand validates the tile.
             min_confidence=0.05 if actions else 0.20,
+            used_counts=visible_counts,
         )
         riichi = detect_riichi_sticks(rgb)
         concealed_count = 13 - 3 * len(self_melds)
