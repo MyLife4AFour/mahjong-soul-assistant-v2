@@ -7,7 +7,8 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **54 passed**（约 21 秒），以下功能均已覆盖测试：
+- 最新验证：`pytest -q` → **67 passed**（约 28 秒），以下功能均已覆盖测试：
+  - 审计修复：`call_discard` 最新叫牌改为 `melds[0][0]`；碰按钮填充门槛 0.30→0.25；顶部立直棒区域扩大；`call_discard` 不再要求 OCR 倒计时非空。新增 3 项测试。
   - 小分辨率帧识别前会归一化到 1920 宽；1280×720/1600×900 的实时吃牌与 call-discard 场景通过回归（`test_small_capture_is_normalized_to_training_scale`）。仅荣和提示（动作裁剪为 `win`）可解析真实荣和+吃帧的 6m 目标并交由 Mortal 得出荣和（`test_win_only_prompt_resolves_ron_target`）；结算画面正确归类为无牌桌（`test_result_screen_is_reported_as_no_table`，fixture `game-live-result-1364.png`）。离开/自动摸切弹窗通过弹窗文字 OCR（`HudReader.has_away_dialog`）归类为“未到己方回合”，不再给出过期建议（fixture `game-live-away-1920.png`，`test_away_auto_play_dialog_is_reported_as_not_our_turn`）。
   - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、161 帧全部通过 Mortal 引擎**；失败 5 帧 = 自家副露动画过渡 4、未到己方回合 1（结果见 `scratch/userdata_scan_kan4.json`；该语料不纳入测试套件）。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）；低置信度/被遮挡的对手暗杠动画帧（action-0016/0017/0018/0024）由两档阈值、landscape 牌框过滤与 `_low_confidence_kan_tiles` 恢复（`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png`，`test_low_confidence_occluded_kan_is_recovered`、`test_partially_confident_kan_is_recovered`）。
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
@@ -34,7 +35,7 @@
 - `src/mahjong_v2/state/offers.py`：从暗手与按钮语义推断被鸣出/荣和牌的候选集合。
 - `src/mahjong_v2/engine/mortal.py`：Mortal ONNX 动作解码与评估。
 - `src/mahjong_v2/capture.py`、`src/mahjong_v2/cli.py`、`src/mahjong_v2/app.py`：抓屏、命令行、桌面 UI。
-- `tests/`：54 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png`、`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png` 与参考项目 demo 截图裁剪）。
+- `tests/`：67 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png`、`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png`、`game-live-pon-chi-banner-1920.png`、`game-live-real-top-riichi-6m-1364.png` 与参考项目 demo 截图裁剪）。
 
 ## 继续事项
 

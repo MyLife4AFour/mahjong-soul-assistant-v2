@@ -352,11 +352,13 @@ class SnapshotBuilder:
 
     def read(self, rgb: np.ndarray) -> VisibleState:
         height, width = rgb.shape[:2]
-        # Very small windows (for example 1280x720) lose enough tile pixels
-        # that a highlighted tile can fall into a different low-confidence
-        # class.  Normalize those captures to the 1920-wide training scale
-        # before geometry, OCR and tile classification.
-        if width < 1800:
+        # Smaller 16:9 windows (for example 1280x720 or 1882x1059 from a
+        # slightly scaled desktop) lose enough tile pixel alignment that a
+        # highlighted tile can fall into a different low-confidence class.
+        # Normalize those captures to the 1920-wide training scale before
+        # geometry, OCR and tile classification.  Keep genuinely different
+        # aspect ratios (for example an oversized window capture) untouched.
+        if width < 1920 and abs(width / height - 1920 / 1080) < 0.01:
             target_width = 1920
             target_height = round(height * target_width / width)
             rgb = cv2.resize(
