@@ -176,3 +176,40 @@ def reaction_candidates(
     for constraint in constraints[1:]:
         result &= constraint
     return frozenset(result)
+
+
+def reaction_allowed_semantics(
+    phase: str,
+    actions: Sequence[str],
+) -> frozenset[str] | None:
+    """Return engine semantics that are actually available on this frame.
+
+    The engine's legal-action mask does not know about information that is
+    absent from the camera snapshot, most importantly temporary furiten after
+    a passed ron.  Restricting reaction frames to buttons that are visibly
+    present (plus pass) keeps the displayed recommendation consistent with
+    what the player can actually click.  Draw frames are left unfiltered
+    because a missing button detection must not hide a legal reach/kan/tsumo
+    recommendation.
+    """
+
+    if phase == "reaction":
+        allowed = {"pass"}
+        for action in actions:
+            label = action.lower()
+            if label == "chi":
+                allowed.add("chi")
+            elif label == "pon":
+                allowed.add("pon")
+            elif label == "kan":
+                allowed.add("daiminkan")
+            elif label in {"win", "ron"}:
+                allowed.add("ron")
+            elif label in {"prompt", "call"}:
+                allowed.update({"chi", "pon", "daiminkan", "ron"})
+            elif label in {"ankan", "kakan", "daiminkan"}:
+                allowed.add(label)
+        return frozenset(allowed)
+    if phase == "call_discard":
+        return frozenset({"discard"})
+    return None

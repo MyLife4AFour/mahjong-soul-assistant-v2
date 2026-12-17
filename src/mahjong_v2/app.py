@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from mahjong_v2.capture import CaptureError, capture_game_client
 from mahjong_v2.engine import Evaluation, MortalSnapshotEngine
+from mahjong_v2.state.offers import reaction_allowed_semantics
 from mahjong_v2.state.snapshot import SnapshotBuilder, VisibleState
 from mahjong_v2.ui_format import (
     SEAT_NAMES,
@@ -192,7 +193,13 @@ class MonitorThread(QThread):
             try:
                 capture = capture_game_client()
                 state = builder.read(capture.image)
-                evaluation = engine.evaluate(state.snapshot)
+                evaluation = engine.evaluate(
+                    state.snapshot,
+                    allowed_semantics=reaction_allowed_semantics(
+                        str(state.snapshot.get("phase", "")),
+                        state.actions,
+                    ),
+                )
             except CaptureError as exc:
                 message = str(exc)
                 if "找不到雀魂" in message or "无法从雀魂窗口" in message or "窗口尚未显示" in message:
@@ -269,7 +276,13 @@ class ScreenshotThread(QThread):
             builder = SnapshotBuilder()
             state = builder.read(image)
             engine = MortalSnapshotEngine()
-            evaluation = engine.evaluate(state.snapshot)
+            evaluation = engine.evaluate(
+                state.snapshot,
+                allowed_semantics=reaction_allowed_semantics(
+                    str(state.snapshot.get("phase", "")),
+                    state.actions,
+                ),
+            )
         except Exception as exc:  # noqa: BLE001 - show all failures in the UI
             self.status_changed.emit("error", "分析失败", "截图无法分析", str(exc))
         else:

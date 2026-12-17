@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from mahjong_v2.engine import MortalSnapshotEngine
+from mahjong_v2.state.offers import reaction_allowed_semantics
 from mahjong_v2.state.snapshot import (
     SnapshotBuilder,
     _meld_event,
@@ -400,6 +401,22 @@ def test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints(
         "ron",
     }
     assert evaluation.best.semantic == "ron"
+
+
+def test_chi_only_response_excludes_unavailable_ron_candidates(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    state = builder.read(_load_rgb("game-live-chi-live-1920.png"))
+    allowed = reaction_allowed_semantics(
+        str(state.snapshot["phase"]),
+        state.actions,
+    )
+    assert allowed == frozenset({"chi", "pass"})
+    evaluation = engine.evaluate(state.snapshot, allowed_semantics=allowed)
+    assert evaluation.candidates
+    assert all(candidate.semantic in allowed for candidate in evaluation.candidates)
+    assert evaluation.best.semantic in allowed
 
 
 def test_bonus_timer_keeps_call_discard_after_our_meld(

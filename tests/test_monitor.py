@@ -20,6 +20,7 @@ def _run_monitor(monkeypatch: pytest.MonkeyPatch, failures: list[str]):
 
     class FakeState:
         snapshot: dict[str, object] = {}
+        actions: tuple[str, ...] = ()
 
     class FakeBuilder:
         def __init__(self) -> None:
@@ -40,7 +41,12 @@ def _run_monitor(monkeypatch: pytest.MonkeyPatch, failures: list[str]):
         def __init__(self) -> None:
             pass
 
-        def evaluate(self, snapshot: object) -> object:
+        def evaluate(
+            self,
+            snapshot: object,
+            *,
+            allowed_semantics: object = None,
+        ) -> object:
             return object()
 
     monkeypatch.setattr(app_module, "SnapshotBuilder", FakeBuilder)

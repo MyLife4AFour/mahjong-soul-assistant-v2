@@ -4,9 +4,29 @@ from mahjong_v2.state.offers import (
     chi_candidates,
     kan_candidates,
     pon_candidates,
+    reaction_allowed_semantics,
     reaction_candidates,
     win_candidates,
 )
+
+
+def test_reaction_allowed_semantics_follow_visible_buttons() -> None:
+    assert reaction_allowed_semantics("reaction", ("chi",)) == frozenset(
+        {"chi", "pass"}
+    )
+    assert reaction_allowed_semantics("reaction", ("chi", "win")) == frozenset(
+        {"chi", "ron", "pass"}
+    )
+    assert reaction_allowed_semantics("reaction", ("kan",)) == frozenset(
+        {"daiminkan", "pass"}
+    )
+    assert reaction_allowed_semantics("reaction", ("prompt",)) == frozenset(
+        {"chi", "pon", "daiminkan", "ron", "pass"}
+    )
+    assert reaction_allowed_semantics("draw", ("reach",)) is None
+    assert reaction_allowed_semantics("call_discard", ()) == frozenset(
+        {"discard"}
+    )
 
 
 def test_chi_win_constraints_intersect_for_open_hand() -> None:
