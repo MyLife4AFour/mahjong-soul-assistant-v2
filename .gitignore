@@ -8,3 +8,4 @@ scratch/
 third_party/
 build/
 dist/
+build.log
