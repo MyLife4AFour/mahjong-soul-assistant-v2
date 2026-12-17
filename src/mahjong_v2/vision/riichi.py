@@ -132,3 +132,29 @@ def detect_riichi(
     if rivers and not found[0]:
         found[0] = own_riichi_from_river(rivers[0])
     return tuple(found)  # type: ignore[return-value]
+
+
+def reconcile_riichi_with_melds(
+    flags: Sequence[bool],
+    melds: Sequence[Sequence[dict[str, Any]]],
+) -> tuple[bool, bool, bool, bool]:
+    """Drop impossible riichi flags for players with exposed melds.
+
+    A riichi declaration requires a closed hand.  After riichi a player may
+    only make a concealed kan, never chi/pon or an added/open kan.  Fixed
+    stick zones or a mis-shaped own-river tile can therefore produce a false
+    positive when the same seat visibly has an exposed meld.  Keep ankan as
+    compatible with riichi, but suppress the flag for every other meld type.
+    """
+
+    if len(flags) != 4 or len(melds) != 4:
+        raise ValueError("expected riichi flags and melds for four seats")
+    reconciled: list[bool] = []
+    for seat in range(4):
+        exposed = any(
+            str(meld.get("type") or "") != "ankan"
+            for meld in melds[seat]
+            if isinstance(meld, dict)
+        )
+        reconciled.append(bool(flags[seat]) and not exposed)
+    return tuple(reconciled)  # type: ignore[return-value]

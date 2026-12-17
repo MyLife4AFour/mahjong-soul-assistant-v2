@@ -35,6 +35,7 @@ from mahjong_v2.vision.riichi import (
     detect_riichi,
     detect_riichi_sticks,
     own_riichi_from_river,
+    reconcile_riichi_with_melds,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -149,6 +150,28 @@ def test_own_riichi_from_river_uses_sideways_rotation() -> None:
     assert own_riichi_from_river([]) is False
     assert own_riichi_from_river([upright, sideways_ccw]) is True
     assert own_riichi_from_river([sideways_cw]) is True
+
+
+def test_riichi_flags_are_reconciled_with_exposed_melds() -> None:
+    flags = (True, True, True, True)
+    melds = [
+        [{"type": "chi"}],
+        [{"type": "ankan"}],
+        [{"type": "pon"}, {"type": "chi"}],
+        [{"type": "kakan"}],
+    ]
+    assert reconcile_riichi_with_melds(flags, melds) == (
+        False,
+        True,
+        False,
+        False,
+    )
+    # A closed hand keeps its flag; a concealed kan is legal both before and
+    # after riichi, whereas every exposed meld type makes riichi impossible.
+    assert reconcile_riichi_with_melds(
+        (True, False, True, False),
+        [[], [{"type": "ankan"}], [], []],
+    ) == (True, False, True, False)
 
 
 def test_synthetic_own_riichi_is_rotated_in_place_without_changing_river_order(
