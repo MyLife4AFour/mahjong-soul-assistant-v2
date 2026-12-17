@@ -633,3 +633,10 @@ def test_kakan_event_is_accepted_by_engine(
     left[next(i for i, meld in enumerate(left) if meld["type"] == "ankan")] = event
     evaluation = engine.evaluate(snapshot)
     assert evaluation.legal_count > 0
+
+
+def test_away_auto_play_dialog_is_reported_as_not_our_turn(
+    builder: SnapshotBuilder,
+) -> None:
+    with pytest.raises(VisionError, match="未到己方回合"):
+        builder.read(_load_rgb("game-live-away-1920.png"))

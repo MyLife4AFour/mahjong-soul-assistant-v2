@@ -7,8 +7,8 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **51 passed**（约 16 秒），以下功能均已覆盖测试：
-  - 小分辨率帧识别前会归一化到 1920 宽；1280×720/1600×900 的实时吃牌与 call-discard 场景通过回归（`test_small_capture_is_normalized_to_training_scale`）。仅荣和提示（动作裁剪为 `win`）可解析真实荣和+吃帧的 6m 目标并交由 Mortal 得出荣和（`test_win_only_prompt_resolves_ron_target`）；结算画面正确归类为无牌桌（`test_result_screen_is_reported_as_no_table`，fixture `game-live-result-1364.png`）。
+- 最新验证：`pytest -q` → **52 passed**（约 23 秒），以下功能均已覆盖测试：
+  - 小分辨率帧识别前会归一化到 1920 宽；1280×720/1600×900 的实时吃牌与 call-discard 场景通过回归（`test_small_capture_is_normalized_to_training_scale`）。仅荣和提示（动作裁剪为 `win`）可解析真实荣和+吃帧的 6m 目标并交由 Mortal 得出荣和（`test_win_only_prompt_resolves_ron_target`）；结算画面正确归类为无牌桌（`test_result_screen_is_reported_as_no_table`，fixture `game-live-result-1364.png`）。离开/自动摸切弹窗通过弹窗文字 OCR（`HudReader.has_away_dialog`）归类为“未到己方回合”，不再给出过期建议（fixture `game-live-away-1920.png`，`test_away_auto_play_dialog_is_reported_as_not_our_turn`）。
   - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、157 帧可完整通过 Mortal 引擎**；失败 9 帧 = 自家副露动画过渡 4、对手杠过渡动画中 2p 被遮挡/低置信 4、未到己方回合 1（结果见 `scratch/userdata_scan_kan2.json`；该语料不纳入测试套件）。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）。
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。

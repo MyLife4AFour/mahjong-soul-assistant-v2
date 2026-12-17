@@ -1124,6 +1124,22 @@ class HudReader:
                     return value
         return None
 
+    def has_away_dialog(self, rgb: np.ndarray) -> bool:
+        """Return True when the game's auto-play/away modal covers the table.
+
+        Mahjong Soul dims the table and displays a large dialog when the
+        player is away.  OCR is noisy on the dialog text, so accept only the
+        stable keyword combination (检测 + 离开/病开 + 自动/动模).
+        """
+
+        tokens = self._texts_rec(rgb, (0.26, 0.34, 0.74, 0.50))
+        compact = "".join(text for text, score in tokens if score >= 0.25)
+        if "检测" not in compact:
+            return False
+        leave = any(word in compact for word in ("离开", "病开", "离状", "于离"))
+        auto = any(word in compact for word in ("自动", "目动", "动模", "动摸", "启动"))
+        return leave and auto
+
     def _read_counter_fast(
         self, rgb: np.ndarray, rect: Sequence[float]
     ) -> int | None:

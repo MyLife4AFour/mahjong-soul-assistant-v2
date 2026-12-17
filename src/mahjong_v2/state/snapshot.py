@@ -365,6 +365,8 @@ class SnapshotBuilder:
                 interpolation=cv2.INTER_CUBIC,
             )
             height, width = rgb.shape[:2]
+        if self.hud.has_away_dialog(rgb):
+            raise VisionError("未到己方回合：画面处于离开/自动摸切提示")
         pixel_min = tile_white_min(rgb)
         hand = detect_hand(rgb, self.model, pixel_min=pixel_min)
         dora = detect_dora(rgb, self.model, pixel_min=pixel_min)
