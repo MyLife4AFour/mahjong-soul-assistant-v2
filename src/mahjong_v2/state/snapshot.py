@@ -65,7 +65,7 @@ def _deaka_mjai(code: str) -> str:
     }.get(code, code)
 
 
-def _is_open_kan(group: Sequence[TileBox]) -> bool:
+def _is_open_kan(group: Sequence[TileBox], *, seat: int | None = None) -> bool:
     """Whether a four-tile group contains a sideways (called/added) tile.
 
     A closed kan is displayed as four upright tiles.  An added kan or an
@@ -74,7 +74,23 @@ def _is_open_kan(group: Sequence[TileBox]) -> bool:
     target required) is used for both; both represent the same open kan.
     """
 
-    return any(tile.box[2] > tile.box[3] * 1.2 for tile in group)
+    if any(tile.box[2] > tile.box[3] * 1.2 for tile in group):
+        return True
+    # Left-seat melds are read in the rotated ROI.  Normal tiles are portrait
+    # there, while the called/added tile of a kakan is displayed upright to
+    # the camera and becomes a distinctly squatter, landscape face.  Some
+    # tiles (notably 3s) make pjura report the upright rotation for both
+    # orientations, so fall back to the first box's geometry in that seat.
+    # An ankan has four upright tiles with a consistent aspect ratio.
+    if seat == 3 and len(group) == 4:
+        first = group[0]
+        first_ratio = first.box[2] / max(1, first.box[3])
+        other_ratios = sorted(
+            tile.box[2] / max(1, tile.box[3]) for tile in group[1:]
+        )
+        median_other = other_ratios[len(other_ratios) // 2]
+        return first_ratio >= 0.72 and first_ratio > median_other * 1.12
+    return False
 
 
 def _meld_event(group: Sequence[TileBox]) -> dict[str, Any]:
@@ -106,7 +122,7 @@ def _opponent_meld_event(seat: int, group: Sequence[TileBox]) -> dict[str, Any]:
     if len(codes) == 4:
         if len({_deaka_mjai(code) for code in codes}) != 1:
             raise VisionError("对手四张副露牌型异常")
-        if _is_open_kan(group):
+        if _is_open_kan(group, seat=seat):
             return {"type": "kakan", "actor": seat, "pai": codes[0], "consumed": codes[1:]}
         return {"type": "ankan", "actor": seat, "consumed": codes}
     if len(codes) != 3:

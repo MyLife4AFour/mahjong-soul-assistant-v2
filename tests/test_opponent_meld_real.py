@@ -35,6 +35,7 @@ import cv2
 import numpy as np
 import pytest
 
+from mahjong_v2.engine import MortalSnapshotEngine
 from mahjong_v2.state.snapshot import SnapshotBuilder
 from mahjong_v2.vision.layout import detect_opponent_melds, tile_white_min
 from mahjong_v2.vision.pjura import PjuraModel
@@ -50,6 +51,11 @@ def model() -> PjuraModel:
 @pytest.fixture(scope="module")
 def builder() -> SnapshotBuilder:
     return SnapshotBuilder()
+
+
+@pytest.fixture(scope="module")
+def engine() -> MortalSnapshotEngine:
+    return MortalSnapshotEngine()
 
 
 def _load_rgb(name: str) -> np.ndarray:
@@ -214,3 +220,19 @@ def test_snapshot_melds_map_right_and_top_seats(builder: SnapshotBuilder) -> Non
     melds = state.snapshot["melds"]
     assert melds[1] == []
     assert melds[2] == []
+
+
+def test_left_open_kan_3s_is_emitted_as_kakan(
+    builder: SnapshotBuilder, engine: MortalSnapshotEngine
+) -> None:
+    # The called 3s is upright to the camera and becomes the squatter first
+    # face in the rotated left tray; the other three are normal portrait
+    # tiles.  A closed kan has four consistent portrait faces.
+    state = builder.read(_load_rgb("game-live-real-left-kakan-3s-1920.png"))
+    melds = state.snapshot["melds"][3]
+    assert len(melds) == 1
+    assert melds[0]["type"] == "kakan"
+    assert melds[0]["actor"] == 3
+    assert _meld_codes(melds[0]) == ["3s", "3s", "3s", "3s"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count >= 1
