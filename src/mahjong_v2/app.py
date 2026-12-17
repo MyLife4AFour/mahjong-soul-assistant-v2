@@ -434,6 +434,7 @@ class MainWindow(QMainWindow):
         hero_layout.addLayout(hero_head)
         self.hero_action = QLabel("—")
         self.hero_action.setObjectName("HeroAction")
+        self.hero_action.setWordWrap(True)
         self.hero_detail = QLabel("")
         self.hero_detail.setObjectName("HeroDetail")
         self.hero_detail.setWordWrap(True)
@@ -623,9 +624,10 @@ class MainWindow(QMainWindow):
                 detail = "当前为鸣牌响应"
         elif phase == "call_discard":
             detail = "刚完成鸣牌，选择要打出的牌"
+        elif best.semantic == "riichi" and best.follow_up is not None:
+            detail = f"立直后推荐：{action_text(best.follow_up.label)}"
         else:
             detail = {
-                "riichi": "轮到我方行动，可以立直",
                 "ankan": "轮到我方行动，可以暗杠",
                 "kakan": "轮到我方行动，可以加杠",
                 "tsumo": "轮到我方行动，可以自摸和牌",

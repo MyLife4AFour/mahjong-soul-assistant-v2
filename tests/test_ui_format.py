@@ -36,6 +36,8 @@ def test_tile_text_is_human_readable() -> None:
 def test_action_text_translates_embedded_tiles() -> None:
     assert action_text("打 E") == "打 东"
     assert action_text("吃 5p") == "吃 五筒"
+    assert action_text("吃 5m 用 3m 4m") == "吃 五万 用 三万 四万"
+    assert action_text("立直 打 7p") == "立直 打 七筒"
     assert action_text("跳过") == "跳过"
     assert action_text("打 5mr") == "打 赤五万"
 

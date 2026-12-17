@@ -400,6 +400,23 @@ def test_top_seat_riichi_stick_is_detected() -> None:
     ) == (False, False, True, False)
 
 
+def test_user_riichi_frame_reports_concrete_followup_discard(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # Real 1920x1080 frame supplied by the user: declaring riichi still leaves
+    # two legal discards (2s and 3s).  The snapshot recommendation must include
+    # the best one instead of stopping at an abstract "立直".
+    state = builder.read(_load_rgb("game-live-user-riichi-multi-1920.png"))
+    assert state.snapshot["phase"] == "draw"
+    assert state.snapshot["draw"] == "9p"
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.best.semantic == "riichi"
+    assert evaluation.best.label == "立直 打 3s"
+    assert evaluation.best.follow_up is not None
+    assert evaluation.best.follow_up.event["pai"] == "3s"
+
+
 def test_own_pon_uses_unique_candidate_when_highlighted_tail_is_misread(
     builder: SnapshotBuilder,
     engine: MortalSnapshotEngine,

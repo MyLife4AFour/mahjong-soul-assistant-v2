@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Container, Sequence
 
@@ -79,6 +79,7 @@ class Candidate:
     semantic: str
     event: dict[str, Any]
     label: str
+    follow_up: Candidate | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,8 +118,13 @@ def _label(event: dict[str, Any]) -> str:
         return f"打 {event['pai']}"
     if kind == "reach":
         return "立直"
-    if kind in {"chi", "pon", "daiminkan"}:
-        verb = {"chi": "吃", "pon": "碰", "daiminkan": "杠"}[kind]
+    if kind == "chi":
+        consumed = sorted(str(tile) for tile in event.get("consumed", ()))
+        if consumed:
+            return f"吃 {event['pai']} 用 {' '.join(consumed)}"
+        return f"吃 {event['pai']}"
+    if kind in {"pon", "daiminkan"}:
+        verb = {"pon": "碰", "daiminkan": "杠"}[kind]
         return f"{verb} {event['pai']}"
     if kind == "ankan":
         return f"暗杠 {event['consumed'][0]}"
@@ -230,6 +236,37 @@ class MortalSnapshotEngine:
         state = self._PlayerState.from_snapshot(
             json.dumps(snapshot, ensure_ascii=False, allow_nan=False)
         )
+        evaluation = self._evaluate_state(
+            state, snapshot, allowed_semantics=allowed_semantics
+        )
+        if any(candidate.semantic == "riichi" for candidate in evaluation.candidates):
+            follow_up = self._discard_after_reach(state, snapshot)
+            if follow_up is not None:
+                candidates = tuple(
+                    replace(
+                        candidate,
+                        label=f"{candidate.label} {follow_up.label}",
+                        follow_up=follow_up,
+                    )
+                    if candidate.semantic == "riichi"
+                    else candidate
+                    for candidate in evaluation.candidates
+                )
+                evaluation = Evaluation(
+                    provider=evaluation.provider,
+                    best=candidates[0],
+                    candidates=candidates,
+                    legal_count=evaluation.legal_count,
+                )
+        return evaluation
+
+    def _evaluate_state(
+        self,
+        state: Any,
+        snapshot: dict[str, Any],
+        *,
+        allowed_semantics: Container[str] | None,
+    ) -> Evaluation:
         obs, mask = state.encode_obs(OBS_VERSION, False)
         obs = np.asarray(obs, dtype=np.float32)
         mask = np.asarray(mask, dtype=bool)
@@ -275,6 +312,26 @@ class MortalSnapshotEngine:
             candidates=tuple(candidates),
             legal_count=len(candidates),
         )
+
+    def _discard_after_reach(
+        self, state: Any, snapshot: dict[str, Any]
+    ) -> Candidate | None:
+        """Return the best discard that stays legal after declaring riichi.
+
+        libriichi's state after the reach event masks out every discard that
+        would not keep the hand tenpai.  Re-running Mortal on that state turns
+        the abstract "reach" action into a concrete reach-plus-discard plan.
+        """
+
+        actor = int(snapshot["player_id"])
+        try:
+            state.update(json.dumps({"type": "reach", "actor": actor}))
+            evaluation = self._evaluate_state(
+                state, snapshot, allowed_semantics=frozenset({"discard"})
+            )
+        except (RuntimeError, ValueError):
+            return None
+        return evaluation.best
 
     def _decode(self, state: Any, snapshot: dict[str, Any], action_id: int) -> dict[str, Any]:
         actor = int(snapshot["player_id"])

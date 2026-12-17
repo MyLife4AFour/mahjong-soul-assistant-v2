@@ -87,6 +87,49 @@ def test_reach_action_decodes_to_mjai_event(engine: MortalSnapshotEngine) -> Non
         assert result.best.semantic == "riichi"
 
 
+def _reach_ready_snapshot() -> dict:
+    snapshot = initial_snapshot()
+    snapshot["hand"] = [
+        "1m", "2m", "3m", "1p", "2p", "3p", "1s", "2s", "3s",
+        "4m", "5m", "5m", "E",
+    ]
+    snapshot["draw"] = "E"
+    return snapshot
+
+
+def test_reach_recommendation_names_followup_discard(
+    engine: MortalSnapshotEngine,
+) -> None:
+    result = engine.evaluate(_reach_ready_snapshot())
+    reach = next(candidate for candidate in result.candidates if candidate.semantic == "riichi")
+    assert reach.label == "立直 打 5m"
+    assert reach.follow_up is not None
+    assert reach.follow_up.semantic == "discard"
+    assert reach.follow_up.label == "打 5m"
+    assert reach.follow_up.event["type"] == "dahai"
+    assert reach.follow_up.event["pai"] in {"1m", "4m", "5m"}
+
+
+def test_chi_labels_distinguish_consumed_combinations(
+    engine: MortalSnapshotEngine,
+) -> None:
+    snapshot = initial_snapshot()
+    snapshot["draw"] = None
+    snapshot["phase"] = "reaction"
+    snapshot["target"] = 3
+    snapshot["reaction_tile"] = "5m"
+    snapshot["rivers"][3] = [{"tile": "5m"}]
+
+    result = engine.evaluate(snapshot)
+    chis = [candidate for candidate in result.candidates if candidate.semantic == "chi"]
+    assert {candidate.label for candidate in chis} == {
+        "吃 5m 用 3m 4m",
+        "吃 5m 用 4m 6m",
+        "吃 5m 用 6m 7m",
+    }
+    assert len({candidate.label for candidate in chis}) == len(chis)
+
+
 def _melded_snapshot(kind: str) -> dict:
     snapshot = initial_snapshot()
     snapshot["draw"] = "E"
