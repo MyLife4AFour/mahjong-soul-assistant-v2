@@ -478,3 +478,33 @@ def test_small_capture_is_normalized_to_training_scale(
     )
     state = builder.read(mid)
     assert state.snapshot["phase"] == "call_discard"
+
+
+def test_win_only_prompt_resolves_ron_target(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Real ron+chi frame with the action label narrowed to a win-only prompt.
+    # This checks the branch used when the game offers just a red 和 button.
+    monkeypatch.setattr(
+        builder.hud,
+        "call_actions",
+        lambda _rgb: ("win",),
+    )
+    state = builder.read(_load_rgb("game-live-ron-chi-1920.png"))
+    assert state.actions == ("win",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["reaction_tile"] == "6m"
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.best.semantic == "ron"
+
+
+def test_result_screen_is_reported_as_no_table(
+    builder: SnapshotBuilder,
+) -> None:
+    # Lobby, room, result and other non-table screens must be treated as
+    # waiting instead of flashing a read error in the monitor UI.
+    with pytest.raises(VisionError, match="未识别到对局牌桌"):
+        builder.read(_load_rgb("game-live-result-1364.png"))
