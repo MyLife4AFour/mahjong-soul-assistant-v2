@@ -39,3 +39,4 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" 
 $installedExe = Join-Path $TargetDir 'MahjongSoulAssistantV2.exe'
 if (-not (Test-Path -LiteralPath $installedExe)) { throw "Installed executable missing: $installedExe" }
 Write-Host "Build complete and installed: $installedExe"
+exit 0
