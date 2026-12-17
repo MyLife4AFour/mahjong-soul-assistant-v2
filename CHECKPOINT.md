@@ -46,6 +46,10 @@
 6. 真实碰/杠/荣和提示的连续监控验收、打包版自动监控实时响应的长效验证。最终 E 盘安装与桌面快捷方式更新已完成（见顶部“安装”条目）。
 7. 当前 HUD 的快速路径已使用 recognition-only OCR 并保留检测回退；继续获取 1364/1920 标准模式 fixture，并注意 `game-step-now.png` 本身是“宝牌双刃”活动模式（额外宝牌，不能直接做 Mortal 端到端样本）。
 
+## 最新安装版验收
+
+- 提交 `a8f185b` 的 E 盘安装版已在真实 1920×1080 友人场 CPU 对局中完成自动监控响应验收：13:19:09 左家 8m“吃”提示帧（`scratch/round17-reaction-131909.png`）出现后，UI 约 2 秒内显示“跳过 99.2% / 吃八万 0.8%”（`scratch/round17-ui-plus2.png`、`scratch/round17-ui-strategy-crop.png`、`scratch/round17-ui-candidates-crop.png`）；提示超时/离开弹窗时恢复“等待你的回合…”。
+
 ## 恢复命令
 
 ```powershell
