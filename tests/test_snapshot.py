@@ -769,3 +769,56 @@ def test_self_pon_1p_ignores_nested_white_dot_components_and_evaluates(
     evaluation = engine.evaluate(snapshot)
     assert evaluation.legal_count > 0
     assert evaluation.best.semantic == "discard"
+
+
+def test_self_four_melds_with_kakan_are_parsed_and_evaluated(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # A real 1920x1080 decisive frame from an orange/dark theme game.  The
+    # player has four open melds (two chi, one pon, one added kan) and only
+    # eight and nine man in hand.  The tray therefore starts far left of
+    # 0.47w; previously its first sideways called tile was clipped and read
+    # as a zero (red five) instead of 4m.
+    state = builder.read(
+        _load_rgb("game-live-self-four-melds-north-kakan-1920.png")
+    )
+    snapshot = state.snapshot
+    assert snapshot["phase"] == "call_discard"
+    assert snapshot["hand"] == ["8m", "9m"]
+    assert snapshot["draw"] is None
+    own = snapshot["melds"][0]
+    assert [meld["type"] for meld in own] == [
+        "chi", "pon", "chi", "kakan",
+    ]
+    assert own[0] == {
+        "type": "chi",
+        "actor": 0,
+        "target": 3,
+        "pai": "4m",
+        "consumed": ["3m", "5mr"],
+    }
+    assert own[1] == {
+        "type": "pon",
+        "actor": 0,
+        "target": 3,
+        "pai": "7p",
+        "consumed": ["7p", "7p"],
+    }
+    assert own[2] == {
+        "type": "chi",
+        "actor": 0,
+        "target": 3,
+        "pai": "2s",
+        "consumed": ["1s", "3s"],
+    }
+    assert own[3] == {
+        "type": "kakan",
+        "actor": 0,
+        "pai": "N",
+        "consumed": ["N", "N", "N"],
+    }
+    assert snapshot["last_call"] == own[0]
+    evaluation = engine.evaluate(snapshot)
+    assert evaluation.legal_count > 0
+    assert evaluation.best.semantic == "discard"

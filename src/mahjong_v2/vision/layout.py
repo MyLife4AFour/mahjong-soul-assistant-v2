@@ -853,9 +853,16 @@ def _meld_components(
     height, width = rgb.shape[:2]
     if hand_geometry:
         hand_right = max(x + box_width for x, _, box_width, _ in hand_geometry)
-        x0 = max(int(0.47 * width), hand_right + int(0.015 * width))
+        # The own hand and meld tray are laid out as one centred row.  With
+        # several open melds the concealed hand is short and the tray starts
+        # well left of 0.47w (for example four melds leave only two tiles in
+        # hand, with the first meld starting around 0.45w).  Hand tiles are
+        # ~145px tall at 1920 whereas meld faces are ~70-90px tall, and the
+        # height filter below already excludes the hand, so the old x floor
+        # is unnecessarily aggressive.
+        x0 = max(int(0.25 * width), hand_right + int(0.015 * width))
     else:
-        x0 = int(0.47 * width)
+        x0 = int(0.25 * width)
     boxes = _white_components(
         rgb,
         (x0 / width, 0.82, 0.99, 0.985),
