@@ -17,8 +17,15 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "pytest failed with exit code $LASTEXITCODE" }
 }
 
-& $python -m PyInstaller --noconfirm --clean MahjongSoulAssistantV2.spec
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
+$previousErrorAction = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $python -m PyInstaller --noconfirm --clean MahjongSoulAssistantV2.spec *> (Join-Path $root 'build.log')
+$buildExitCode = $LASTEXITCODE
+$ErrorActionPreference = $previousErrorAction
+if ($buildExitCode -ne 0) {
+    Get-Content (Join-Path $root 'build.log') -Tail 40
+    throw "PyInstaller failed with exit code $buildExitCode"
+}
 
 $distDir = Join-Path $root 'dist\MahjongSoulAssistantV2'
 if (-not (Test-Path -LiteralPath (Join-Path $distDir 'MahjongSoulAssistantV2.exe'))) {
