@@ -725,3 +725,30 @@ def test_call_discard_uses_the_newest_own_meld_as_last_call(
     assert state.snapshot["phase"] == "call_discard"
     assert len(state.snapshot["melds"][0]) >= 2
     assert state.snapshot["last_call"] == state.snapshot["melds"][0][0]
+
+
+def test_self_pon_1p_ignores_nested_white_dot_components_and_evaluates(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The white dots inside a 1p face pass the meld-component size filter as
+    # separate children of the real white tile.  They must not split the tile
+    # into extra "tiles" and break the meld partition.
+    state = builder.read(
+        _load_rgb("game-live-self-pon-1p-hand10-111106-1882.png")
+    )
+    snapshot = state.snapshot
+    assert snapshot["phase"] == "call_discard"
+    assert len(snapshot["hand"]) == 11
+    assert snapshot["melds"][0] == [
+        {
+            "type": "pon",
+            "actor": 0,
+            "target": 3,
+            "pai": "1p",
+            "consumed": ["1p", "1p"],
+        }
+    ]
+    evaluation = engine.evaluate(snapshot)
+    assert evaluation.legal_count > 0
+    assert evaluation.best.semantic == "discard"

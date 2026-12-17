@@ -856,7 +856,7 @@ def _meld_components(
         x0 = max(int(0.47 * width), hand_right + int(0.015 * width))
     else:
         x0 = int(0.47 * width)
-    return _white_components(
+    boxes = _white_components(
         rgb,
         (x0 / width, 0.82, 0.99, 0.985),
         min_width=max(18, int(0.015 * width)),
@@ -866,6 +866,34 @@ def _meld_components(
         min_fill=0.20,
         pixel_min=pixel_min,
     )
+    # A pinzu tile (especially 1p) has bright white dots inside its glyph.
+    # When those dots are large enough to pass the component filter they look
+    # like a small extra tile nested inside the real tile face and make the
+    # meld partition impossible.  Drop any component that is mostly contained
+    # in a larger component; real neighbouring tiles only overlap at an edge.
+    def area(box: tuple[int, int, int, int]) -> int:
+        return box[2] * box[3]
+
+    def mostly_inside(
+        inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]
+    ) -> bool:
+        ix1 = max(inner[0], outer[0])
+        iy1 = max(inner[1], outer[1])
+        ix2 = min(inner[0] + inner[2], outer[0] + outer[2])
+        iy2 = min(inner[1] + inner[3], outer[1] + outer[3])
+        if ix2 <= ix1 or iy2 <= iy1:
+            return False
+        overlap = (ix2 - ix1) * (iy2 - iy1)
+        return overlap >= area(inner) * 0.6 and area(outer) > area(inner) * 1.15
+
+    return [
+        box
+        for index, box in enumerate(boxes)
+        if not any(
+            index != other_index and mostly_inside(box, other)
+            for other_index, other in enumerate(boxes)
+        )
+    ]
 
 
 def _split_meld_boxes(
