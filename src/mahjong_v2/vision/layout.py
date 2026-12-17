@@ -886,6 +886,21 @@ def _split_meld_boxes(
     return result
 
 
+def _split_meld_boxes_by_pitch(
+    boxes: Sequence[tuple[int, int, int, int]], pitch: int
+) -> list[tuple[int, int, int, int]]:
+    """Split merged opponent tile faces into roughly one-tile-wide chunks."""
+
+    result: list[tuple[int, int, int, int]] = []
+    for x, y, box_width, box_height in boxes:
+        count = max(1, min(4, int(round(box_width / pitch))))
+        for index in range(count):
+            chunk_left = x + index * box_width // count
+            chunk_right = x + (index + 1) * box_width // count
+            result.append((chunk_left, y, chunk_right - chunk_left, box_height))
+    return result
+
+
 def detect_self_melds(
     rgb: np.ndarray,
     model: PjuraModel,
@@ -922,7 +937,9 @@ def detect_self_melds(
 
 _OPPONENT_MELD_REGIONS = {
     1: ((0.75988, 0.0, 0.89165, 0.44531), 270),
-    2: ((0.17570, 0.0, 0.37848, 0.10156), 180),
+    # The top player's open melds are rendered upright in the original frame
+    # (they are not rotated 180 degrees like the left tray).
+    2: ((0.17570, 0.0, 0.37848, 0.10156), 0),
     # A player with three or four melds (especially pon + kan) reaches
     # farther upward than the original reference rectangle allowed.
     3: ((0.02196, 0.48, 0.15007, 0.92838), 90),
@@ -1005,70 +1022,161 @@ def detect_opponent_melds(
 
     height, width = rgb.shape[:2]
     result: list[tuple[TileBox, ...]] = [(), (), (), ()]
+    # The relaxed right/top tray geometry below was measured on the standard
+    # (bright) table theme.  The dark/galaxy theme renders the right player's
+    # *closed* hand as white tile faces instead of yellow backs, so the same
+    # box thresholds would read those hand tiles as melds.  Keep that theme
+    # on the originally validated thresholds and top-tray rotation.
+    standard_theme = pixel_min >= _WHITE_MIN
     for seat in (1, 2, 3):
         rect, rotation = _OPPONENT_MELD_REGIONS[seat]
+        if seat == 2 and not standard_theme:
+            rotation = 180
         x0, y0, x1, y1 = _rect(rect, width, height)
         crop = cv2.cvtColor(rgb[y0:y1, x0:x1], cv2.COLOR_RGB2BGR)
         rotated = _rotate_bgr(crop, rotation)
         rotated_rgb = cv2.cvtColor(rotated, cv2.COLOR_BGR2RGB)
-        # The opponent trays contain full-size tile faces.  Their vertical
-        # size is much larger than the own-hand meld rail; filter UI sparkles
-        # and card backs by shape first, then by the model's confidence.
-        upright_boxes = _white_components(
-            rotated_rgb,
-            (0.0, 0.0, 1.0, 1.0),
-            # Tiles in a tall left tray can be slightly narrower than a
-            # single open tile; excluding them breaks a pon + kan group.
-            min_width=max(16, int(0.025 * width)),
-            max_width=max(48, int(0.08 * width)),
-            min_height=max(30, int(0.065 * height)),
-            max_height=max(60, int(0.13 * height)),
-            min_fill=0.35,
-            pixel_min=pixel_min,
-        )
-        # An open kan / added kan has one sideways tile whose face has the
-        # upright tile's width and height swapped.  A second pass catches
-        # those landscape components; duplicate boxes are removed by set().
-        sideways_boxes = _white_components(
-            rotated_rgb,
-            (0.0, 0.0, 1.0, 1.0),
-            min_width=max(48, int(0.065 * height)),
-            max_width=max(80, int(0.13 * height)),
-            min_height=max(24, int(0.025 * width)),
-            max_height=max(54, int(0.08 * width)),
-            min_fill=0.35,
-            pixel_min=pixel_min,
-        )
-        # A component caught by the sideways pass must really be landscape.
-        # Otherwise a clipped hand tile next to the tray (wide and short
-        # white component) is pulled in and breaks a valid meld partition.
-        landscape_boxes = [
-            box for box in sideways_boxes if box[2] > box[3] * 1.2
-        ]
-        boxes = sorted(
-            set(upright_boxes) | set(landscape_boxes), key=lambda box: box[0]
-        )
         all_predictions: list[TileBox] = []
-        for box in boxes:
-            # A sideways tile needs a 90-degree turn before classification.
-            # Upright tiles keep the existing zero-rotation fast path.
-            if box[2] > box[3] * 1.2:
+        if seat == 1 and standard_theme:
+            # Right player: small, slightly diagonal tiles in a portrait
+            # tray.  A called tile is turned sideways inside its own
+            # portrait box, so every face is classified over all rotations.
+            boxes = _white_components(
+                rotated_rgb,
+                (0.0, 0.0, 1.0, 1.0),
+                min_width=max(20, int(0.018 * width)),
+                max_width=max(64, int(0.09 * width)),
+                min_height=max(30, int(0.035 * height)),
+                max_height=max(60, int(0.145 * height)),
+                min_fill=0.35,
+                pixel_min=pixel_min,
+            )
+            pitch = max(18, int(round(0.020 * width)))
+            for box in _split_meld_boxes_by_pitch(boxes, pitch):
                 rotation_predictions = _predict_rotations(
-                    model, rotated_rgb, box, (90, 270)
+                    model, rotated_rgb, box, (0, 90, 270, 180)
                 )
-                rotation, prediction = max(
+                best_rotation, prediction = max(
                     rotation_predictions.items(),
                     key=lambda item: item[1].confidence,
                 )
-                prediction = TileBox(
-                    code=prediction.code,
-                    confidence=prediction.confidence,
-                    box=box,
-                    rotation=rotation,
+                all_predictions.append(
+                    TileBox(
+                        code=prediction.code,
+                        confidence=prediction.confidence,
+                        box=box,
+                        rotation=best_rotation,
+                    )
                 )
-            else:
-                prediction = classify_upright(rotated_rgb, model, [box])[0]
-            all_predictions.append(prediction)
+        elif seat == 2 and standard_theme:
+            # Top player: foreshortened upright faces that overlap into
+            # horizontal strips.  Split each strip by the tile pitch, then
+            # classify a pitch-wide crop lifted upward so the glyph is
+            # centred like an upright tile instead of sitting at the top of
+            # the white face.
+            boxes = _white_components(
+                rotated_rgb,
+                (0.0, 0.0, 1.0, 1.0),
+                min_width=max(20, int(0.018 * width)),
+                max_width=max(80, int(0.09 * width)),
+                min_height=max(16, int(0.03 * height)),
+                max_height=max(40, int(0.10 * height)),
+                min_fill=0.35,
+                pixel_min=pixel_min,
+            )
+            pitch = max(18, int(round(0.028 * width)))
+            frame_height, frame_width = rotated_rgb.shape[:2]
+            for box in _split_meld_boxes_by_pitch(boxes, pitch):
+                box_x, box_y, box_width, box_height = box
+                crop_width = min(frame_width, pitch)
+                centre = box_x + box_width / 2.0
+                crop_x = max(
+                    0,
+                    min(
+                        frame_width - crop_width,
+                        int(round(centre - crop_width / 2.0)),
+                    ),
+                )
+                crop_y = max(0, box_y - int(round(0.28 * box_height)))
+                crop_height = min(frame_height - crop_y, box_height)
+                rotation_predictions = _predict_rotations(
+                    model,
+                    rotated_rgb,
+                    (crop_x, crop_y, crop_width, crop_height),
+                    (0, 90, 180, 270),
+                )
+                best_rotation, prediction = max(
+                    rotation_predictions.items(),
+                    key=lambda item: item[1].confidence,
+                )
+                all_predictions.append(
+                    TileBox(
+                        code=prediction.code,
+                        confidence=prediction.confidence,
+                        box=box,
+                        rotation=best_rotation,
+                    )
+                )
+        else:
+            # Seat 3 on every theme, plus the legacy path for seats 1 and 2
+            # on non-standard (dark) themes.
+            # The opponent trays contain full-size tile faces.  Their vertical
+            # size is much larger than the own-hand meld rail; filter UI sparkles
+            # and card backs by shape first, then by the model's confidence.
+            upright_boxes = _white_components(
+                rotated_rgb,
+                (0.0, 0.0, 1.0, 1.0),
+                # Tiles in a tall left tray can be slightly narrower than a
+                # single open tile; excluding them breaks a pon + kan group.
+                min_width=max(16, int(0.025 * width)),
+                max_width=max(48, int(0.08 * width)),
+                min_height=max(30, int(0.065 * height)),
+                max_height=max(60, int(0.13 * height)),
+                min_fill=0.35,
+                pixel_min=pixel_min,
+            )
+            # An open kan / added kan has one sideways tile whose face has the
+            # upright tile's width and height swapped.  A second pass catches
+            # those landscape components; duplicate boxes are removed by set().
+            sideways_boxes = _white_components(
+                rotated_rgb,
+                (0.0, 0.0, 1.0, 1.0),
+                min_width=max(48, int(0.065 * height)),
+                max_width=max(80, int(0.13 * height)),
+                min_height=max(24, int(0.025 * width)),
+                max_height=max(54, int(0.08 * width)),
+                min_fill=0.35,
+                pixel_min=pixel_min,
+            )
+            # A component caught by the sideways pass must really be landscape.
+            # Otherwise a clipped hand tile next to the tray (wide and short
+            # white component) is pulled in and breaks a valid meld partition.
+            landscape_boxes = [
+                box for box in sideways_boxes if box[2] > box[3] * 1.2
+            ]
+            boxes = sorted(
+                set(upright_boxes) | set(landscape_boxes), key=lambda box: box[0]
+            )
+            for box in boxes:
+                # A sideways tile needs a 90-degree turn before classification.
+                # Upright tiles keep the existing zero-rotation fast path.
+                if box[2] > box[3] * 1.2:
+                    rotation_predictions = _predict_rotations(
+                        model, rotated_rgb, box, (90, 270)
+                    )
+                    best_rotation, prediction = max(
+                        rotation_predictions.items(),
+                        key=lambda item: item[1].confidence,
+                    )
+                    prediction = TileBox(
+                        code=prediction.code,
+                        confidence=prediction.confidence,
+                        box=box,
+                        rotation=best_rotation,
+                    )
+                else:
+                    prediction = classify_upright(rotated_rgb, model, [box])[0]
+                all_predictions.append(prediction)
         all_predictions.sort(key=lambda tile: tile.box[0])
         # These regions also contain avatars, tile backs and UI fragments that
         # can occasionally be classified as a single honour tile.  Accept only
@@ -1085,7 +1193,7 @@ def detect_opponent_melds(
                 candidates.append(_group_melds(tile_set))
             except VisionError:
                 continue
-        if high != all_predictions:
+        if (seat == 3 or not standard_theme) and high != all_predictions:
             low_predictions = [
                 tile for tile in all_predictions if tile.confidence < 0.35
             ]
