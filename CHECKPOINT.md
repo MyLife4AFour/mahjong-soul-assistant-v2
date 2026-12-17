@@ -7,8 +7,8 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **40 passed**（约 11 秒），以下功能均已覆盖测试：
-  - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**158 帧可生成快照、8 帧失败**（chi 目标定位 3、自家副露动画过渡 4、未到己方回合 1），结果见 `scratch/userdata_scan_final.json`；该语料不纳入测试套件。
+- 最新验证：`pytest -q` → **41 passed**（约 13 秒），以下功能均已覆盖测试：
+  - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、5 帧失败**（自家副露动画过渡 4、未到己方回合 1），结果见 `scratch/userdata_scan_final2.json`；该语料不纳入测试套件。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）。
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
   - 手牌、宝牌、四家牌河（4×6 槽位网格 + 牌面组件精修）、自家吃/碰（含重叠组件拆分）、吃牌响应、碰牌响应及唯一来源推断。

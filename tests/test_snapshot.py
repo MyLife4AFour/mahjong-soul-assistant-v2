@@ -430,3 +430,23 @@ def test_live_chi_prompt_uses_only_the_left_seat_highlight(
         "chi",
     }
     assert evaluation.best.semantic in {"pass", "chi"}
+
+
+def test_low_confidence_highlighted_tail_uses_prompt_candidates(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The glowing left-river 8p is classified as 2p at very low confidence.
+    # A highlighted tail that is not in the prompt's action/hand constraints
+    # is retried in upright orientations, restricted to valid candidates.
+    state = builder.read(_load_rgb("game-live-reference-chi-0010-1920.png"))
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["reaction_tile"] == "8p"
+    assert state.snapshot["rivers"][3][-1] == {"tile": "8p"}
+    evaluation = engine.evaluate(state.snapshot)
+    assert {candidate.semantic for candidate in evaluation.candidates} == {
+        "pass",
+        "chi",
+    }

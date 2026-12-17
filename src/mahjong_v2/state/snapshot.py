@@ -8,9 +8,10 @@ opponent hands and unobservable event history are never invented.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Sequence
 
+import cv2
 import numpy as np
 
 from mahjong_v2.vision.layout import (
@@ -252,6 +253,68 @@ def _reaction_river_items(
     return river_items + [{"tile": reaction_tile}]
 
 
+def _reclassify_reaction_tails(
+    rgb: np.ndarray,
+    rivers: Sequence[Sequence[TileBox]],
+    model: PjuraModel,
+    candidates: frozenset[str],
+    target_seat: int | None,
+) -> tuple[tuple[TileBox, ...], ...] | None:
+    """Recover a low-confidence highlighted tail with the hand constraints.
+
+    A glowing call tile is sometimes classified as a different tile with very
+    low confidence (for example 8p -> 2p at ~0.15).  Re-trying the four
+    upright orientations and accepting only tiles allowed by the prompt's
+    action + hand constraints resolves those frames without inventing a
+    non-candidate discard.
+    """
+
+    seats = (target_seat,) if target_seat is not None else (1, 2, 3)
+    updated = [list(river) for river in rivers]
+    changed = False
+    for seat in seats:
+        river = updated[seat]
+        if not river:
+            continue
+        tile = river[-1]
+        if base_code(to_mjai(tile.code)) in candidates:
+            continue
+        if tile.confidence >= 0.40:
+            continue
+        x, y, width, height = tile.box
+        crop = rgb[y : y + height, x : x + width]
+        if crop.size == 0:
+            continue
+        rotations = (
+            crop,
+            cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE),
+            cv2.rotate(crop, cv2.ROTATE_180),
+            cv2.rotate(crop, cv2.ROTATE_90_COUNTERCLOCKWISE),
+        )
+        predictions = model.predict(
+            [cv2.cvtColor(item, cv2.COLOR_RGB2BGR) for item in rotations]
+        )
+        allowed = [
+            prediction
+            for prediction in predictions
+            if base_code(to_mjai(prediction.code)) in candidates
+        ]
+        if not allowed:
+            continue
+        best = max(allowed, key=lambda prediction: prediction.confidence)
+        if best.confidence < 0.09 or best.confidence < tile.confidence * 0.5:
+            continue
+        river[-1] = replace(
+            tile,
+            code=best.code,
+            confidence=best.confidence,
+        )
+        changed = True
+    if not changed:
+        return None
+    return tuple(tuple(river) for river in updated)
+
+
 class SnapshotBuilder:
     """Caches the pjura model and RapidOCR HUD reader."""
 
@@ -351,20 +414,47 @@ class SnapshotBuilder:
                     len(self_melds),
                     actions,
                 )
-                highlighted = find_highlighted_discard(
-                    rgb,
-                    rivers,
-                    seats=(3,) if single_chi else None,
-                    candidate_bases=candidate_bases,
-                )
-                target, reaction_tile = _reaction_resolution(
-                    hand,
-                    concealed,
-                    rivers,
-                    actions,
-                    highlighted,
-                    len(self_melds),
-                )
+                target_seat_hint = 3 if single_chi else None
+                try:
+                    highlighted = find_highlighted_discard(
+                        rgb,
+                        rivers,
+                        seats=(3,) if single_chi else None,
+                        candidate_bases=candidate_bases,
+                    )
+                    target, reaction_tile = _reaction_resolution(
+                        hand,
+                        concealed,
+                        rivers,
+                        actions,
+                        highlighted,
+                        len(self_melds),
+                    )
+                except VisionError:
+                    refined = _reclassify_reaction_tails(
+                        rgb,
+                        rivers,
+                        self.model,
+                        candidate_bases,
+                        target_seat_hint,
+                    )
+                    if refined is None:
+                        raise
+                    rivers = refined
+                    highlighted = find_highlighted_discard(
+                        rgb,
+                        rivers,
+                        seats=(3,) if single_chi else None,
+                        candidate_bases=candidate_bases,
+                    )
+                    target, reaction_tile = _reaction_resolution(
+                        hand,
+                        concealed,
+                        rivers,
+                        actions,
+                        highlighted,
+                        len(self_melds),
+                    )
                 phase = "reaction"
             elif (
                 hud.action_seconds is not None
