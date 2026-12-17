@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image
 
 from mahjong_v2.vision.pjura import PjuraModel, TilePrediction
+from mahjong_v2.vision.screen_glyph import classify_glyph_box
 
 
 class VisionError(RuntimeError):
@@ -51,7 +52,14 @@ class HudReading:
     match_type: str = "hanchan"
 
 
+# Tile faces are near-white in the default blue table theme, but some table
+# themes render them noticeably darker.  The board itself is dark/saturated
+# enough that 170 still selects tile faces and excludes the table and yellow
+# tile backs.  Standard tables use the higher threshold because it keeps the
+# river clean; dark themes fall back to the lower one.
 _WHITE_MIN = 245
+_DARK_WHITE_MIN = 170
+_DORA_MIN_CONFIDENCE = 0.35
 _DRAWN_GAP_RATIO = 0.012
 _DEFAULT_MIN_SCORE = 0.20
 _RIVER_ROTATIONS = {0: 0, 1: 270, 2: 180, 3: 90}
@@ -92,13 +100,14 @@ def _white_components(
     min_height: int,
     max_height: int,
     min_fill: float,
+    pixel_min: int = _WHITE_MIN,
 ) -> list[tuple[int, int, int, int]]:
     height, width = rgb.shape[:2]
     x0, y0, x1, y1 = _rect(rect, width, height)
     crop = rgb[y0:y1, x0:x1]
     if crop.size == 0:
         return []
-    mask = np.all(crop >= _WHITE_MIN, axis=2).astype(np.uint8)
+    mask = np.all(crop >= pixel_min, axis=2).astype(np.uint8)
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     boxes: list[tuple[int, int, int, int]] = []
     for index in range(1, count):
@@ -114,7 +123,17 @@ def _white_components(
     return boxes
 
 
-def hand_boxes(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
+def tile_white_min(rgb: np.ndarray) -> int:
+    """Pick the tile-face brightness threshold for the current table theme."""
+
+    if hand_boxes(rgb, pixel_min=_WHITE_MIN):
+        return _WHITE_MIN
+    return _DARK_WHITE_MIN
+
+
+def hand_boxes(
+    rgb: np.ndarray, *, pixel_min: int = _WHITE_MIN
+) -> list[tuple[int, int, int, int]]:
     height, width = rgb.shape[:2]
     return _white_components(
         rgb,
@@ -124,10 +143,13 @@ def hand_boxes(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
         min_height=max(30, int(0.10 * height)),
         max_height=max(40, int(0.18 * height)),
         min_fill=0.35,
+        pixel_min=pixel_min,
     )
 
 
-def dora_boxes(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
+def dora_boxes(
+    rgb: np.ndarray, *, pixel_min: int = _WHITE_MIN
+) -> list[tuple[int, int, int, int]]:
     height, width = rgb.shape[:2]
     return _white_components(
         rgb,
@@ -137,6 +159,7 @@ def dora_boxes(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
         min_height=max(18, int(0.04 * height)),
         max_height=max(24, int(0.10 * height)),
         min_fill=0.35,
+        pixel_min=pixel_min,
     )
 
 
@@ -192,15 +215,50 @@ def classify_upright(
     return tuple(tiles)
 
 
-def detect_hand(rgb: np.ndarray, model: PjuraModel) -> tuple[TileBox, ...]:
-    return classify_upright(rgb, model, hand_boxes(rgb))
+def detect_hand(
+    rgb: np.ndarray, model: PjuraModel, *, pixel_min: int = _WHITE_MIN
+) -> tuple[TileBox, ...]:
+    return classify_upright(rgb, model, hand_boxes(rgb, pixel_min=pixel_min))
 
 
-def detect_dora(rgb: np.ndarray, model: PjuraModel) -> tuple[TileBox, ...]:
-    return classify_upright(rgb, model, dora_boxes(rgb))
+def detect_dora(
+    rgb: np.ndarray, model: PjuraModel, *, pixel_min: int = _WHITE_MIN
+) -> tuple[TileBox, ...]:
+    # Dora panels may show unrevealed tiles as bright-but-not-white backs.
+    # The classifier assigns those backs a very low confidence, while the
+    # actually revealed indicator is classified with high confidence.
+    # For the very small revealed dora faces pjura can also be uncertain even
+    # on a normal theme; low-confidence number tiles get a narrow glyph
+    # fallback.  Honor-tile backs are rejected instead of being treated as a
+    # blank white dragon.
+    boxes = dora_boxes(rgb, pixel_min=pixel_min)
+    tiles: list[TileBox] = []
+    for box, prediction in zip(
+        boxes, classify_upright(rgb, model, boxes)
+    ):
+        if prediction.confidence >= _DORA_MIN_CONFIDENCE:
+            tiles.append(prediction)
+            continue
+        if len(prediction.code) != 2 or prediction.code[1] not in "mps":
+            continue
+        code, score, ink = classify_glyph_box(
+            rgb, box, rotations=(0,), pixel_min=pixel_min
+        )
+        if score >= 0.35 and ink >= 50:
+            tiles.append(
+                TileBox(
+                    code=code,
+                    confidence=score,
+                    box=box,
+                    rotation=0,
+                )
+            )
+    return tuple(tiles)
 
 
-def _river_components(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
+def _river_components(
+    rgb: np.ndarray, *, pixel_min: int = _WHITE_MIN
+) -> list[tuple[int, int, int, int]]:
     height, width = rgb.shape[:2]
     return _white_components(
         rgb,
@@ -210,6 +268,7 @@ def _river_components(rgb: np.ndarray) -> list[tuple[int, int, int, int]]:
         min_height=max(16, int(0.020 * height)),
         max_height=max(55, int(0.12 * height)),
         min_fill=0.20,
+        pixel_min=pixel_min,
     )
 
 
@@ -234,7 +293,9 @@ def _bucket_river(
     return buckets
 
 
-def detect_rivers(rgb: np.ndarray, model: PjuraModel) -> tuple[tuple[TileBox, ...], ...]:
+def detect_rivers(
+    rgb: np.ndarray, model: PjuraModel, *, pixel_min: int = _WHITE_MIN
+) -> tuple[tuple[TileBox, ...], ...]:
     """Detect and classify the four river buckets in player order.
 
     Buckets are ``self, right, top, left``.  A highlighted call tile is one
@@ -243,7 +304,9 @@ def detect_rivers(rgb: np.ndarray, model: PjuraModel) -> tuple[tuple[TileBox, ..
     """
 
     height, width = rgb.shape[:2]
-    buckets = _bucket_river(_river_components(rgb), width, height)
+    buckets = _bucket_river(
+        _river_components(rgb, pixel_min=pixel_min), width, height
+    )
     rivers: list[tuple[TileBox, ...]] = []
     for offset in range(4):
         boxes = buckets[offset]
@@ -328,6 +391,8 @@ def _group_melds(tiles: Sequence[TileBox]) -> tuple[tuple[TileBox, ...], ...]:
 def _meld_components(
     rgb: np.ndarray,
     hand_geometry: Sequence[tuple[int, int, int, int]] | None = None,
+    *,
+    pixel_min: int = _WHITE_MIN,
 ) -> list[tuple[int, int, int, int]]:
     height, width = rgb.shape[:2]
     if hand_geometry:
@@ -343,6 +408,7 @@ def _meld_components(
         min_height=max(20, int(0.035 * height)),
         max_height=max(50, int(0.11 * height)),
         min_fill=0.20,
+        pixel_min=pixel_min,
     )
 
 
@@ -369,13 +435,16 @@ def detect_self_melds(
     model: PjuraModel,
     *,
     hand_geometry: Sequence[tuple[int, int, int, int]] | None = None,
+    pixel_min: int = _WHITE_MIN,
 ) -> tuple[tuple[TileBox, ...], ...]:
     """Read the player's own meld tray (chi/pon only at present)."""
 
     height, width = rgb.shape[:2]
     if hand_geometry is None:
-        hand_geometry = hand_boxes(rgb)
-    boxes = _split_meld_boxes(_meld_components(rgb, hand_geometry), width)
+        hand_geometry = hand_boxes(rgb, pixel_min=pixel_min)
+    boxes = _split_meld_boxes(
+        _meld_components(rgb, hand_geometry, pixel_min=pixel_min), width
+    )
     tiles: list[TileBox] = []
     for box in boxes:
         predictions = _predict_rotations(model, rgb, box, (0, 90, 180, 270))
@@ -393,6 +462,66 @@ def detect_self_melds(
             )
         )
     return _group_melds(tiles)
+
+
+_OPPONENT_MELD_REGIONS = {
+    1: ((0.75988, 0.0, 0.89165, 0.44531), 270),
+    2: ((0.17570, 0.0, 0.37848, 0.10156), 180),
+    3: ((0.02196, 0.53385, 0.15007, 0.92838), 90),
+}
+
+
+def detect_opponent_melds(
+    rgb: np.ndarray,
+    model: PjuraModel,
+    *,
+    pixel_min: int = _WHITE_MIN,
+) -> tuple[tuple[TileBox, ...], ...]:
+    """Read open melds of the three opponents from the standard table layout.
+
+    The meld trays are rotated so that every tile is upright for the
+    classifier.  Only three-tile melds (chi/pon) are supported for now.  The
+    regions are shared by the 1366x768 and 1920x1080 client layouts.
+    """
+
+    height, width = rgb.shape[:2]
+    result: list[tuple[TileBox, ...]] = [(), (), (), ()]
+    for seat in (1, 2, 3):
+        rect, rotation = _OPPONENT_MELD_REGIONS[seat]
+        x0, y0, x1, y1 = _rect(rect, width, height)
+        crop = cv2.cvtColor(rgb[y0:y1, x0:x1], cv2.COLOR_RGB2BGR)
+        rotated = _rotate_bgr(crop, rotation)
+        rotated_rgb = cv2.cvtColor(rotated, cv2.COLOR_BGR2RGB)
+        # The opponent trays contain full-size tile faces.  Their vertical
+        # size is much larger than the own-hand meld rail; filter UI sparkles
+        # and card backs by shape first, then by the model's confidence.
+        boxes = _white_components(
+            rotated_rgb,
+            (0.0, 0.0, 1.0, 1.0),
+            min_width=max(16, int(0.03 * width)),
+            max_width=max(48, int(0.08 * width)),
+            min_height=max(30, int(0.065 * height)),
+            max_height=max(60, int(0.13 * height)),
+            min_fill=0.35,
+            pixel_min=pixel_min,
+        )
+        tiles: list[TileBox] = []
+        for box in boxes:
+            prediction = classify_upright(rotated_rgb, model, [box])[0]
+            if prediction.confidence < 0.35:
+                continue
+            tiles.append(prediction)
+        tiles.sort(key=lambda tile: tile.box[0])
+        # These regions also contain avatars, tile backs and UI fragments that
+        # can occasionally be classified as a single honour tile.  A visible
+        # open meld is always a complete group of three (four-tile kans are
+        # not supported yet), so only accept a clean partition.
+        if tiles and len(tiles) % 3 == 0:
+            try:
+                result[seat] = _group_melds(tiles)
+            except VisionError:
+                result[seat] = ()
+    return tuple(result)
 
 
 def drawn_index(
@@ -748,8 +877,16 @@ def _dealer_offset(rgb: np.ndarray) -> int | None:
 def estimate_score(rgb: np.ndarray, model: PjuraModel) -> dict[str, Any]:
     """Small diagnostic helper for interactive checks."""
 
+    pixel_min = tile_white_min(rgb)
     return {
-        "hand": [t.code for t in detect_hand(rgb, model)],
-        "dora": [t.code for t in detect_dora(rgb, model)],
-        "rivers": [[t.code for t in river] for river in detect_rivers(rgb, model)],
+        "hand": [
+            t.code for t in detect_hand(rgb, model, pixel_min=pixel_min)
+        ],
+        "dora": [
+            t.code for t in detect_dora(rgb, model, pixel_min=pixel_min)
+        ],
+        "rivers": [
+            [t.code for t in river]
+            for river in detect_rivers(rgb, model, pixel_min=pixel_min)
+        ],
     }

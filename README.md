@@ -20,8 +20,8 @@
 ## 当前验证状态
 
 - 视觉：`PjuraModel` 在 4 张 fixture 的 54 个牌面 crop 上 54/54；GPU 已可用（CUDAExecutionProvider）。
-- 局面：`SnapshotBuilder` 已对 `game-live-first-turn.png`、`game-live-1920-turn.png`、`game-live-1920-chi.png` 生成符合 `PlayerState.from_snapshot` 的快照；`game-replay2.png`（未到己方回合）按预期拒绝。`game-step-now.png` 的自家吃/碰副露已能检测、拆分并生成 chi/pon 事件（摸牌 1s、暗手 7 张）；该图是“宝牌双刃”活动模式，额外宝牌指示牌不符合标准 1+杠规则，因此暂不作为 Mortal 端到端 fixture。
+- 局面：`SnapshotBuilder` 已对 `game-live-first-turn.png`、`game-live-1920-turn.png`、`game-live-1920-chi.png` 生成符合 `PlayerState.from_snapshot` 的快照；`game-replay2.png`（未到己方回合）按预期拒绝。`game-step-now.png` 的自家吃/碰副露已能检测、拆分并生成 chi/pon 事件（摸牌 1s、暗手 7 张）；该图是“宝牌双刃”活动模式，额外宝牌指示牌不符合标准 1+杠规则，因此暂不作为 Mortal 端到端 fixture。对手的吃/碰副露已可从 1366/1920 标准布局的三块边家副露区检测，测试帧 `game-live-reference-reaction-1920.png` 中的左家三张發碰能让快照生成并由 Mortal 正常评估。
 - 决策：`MortalSnapshotEngine` 已对上述 3 个可行动帧给出合法动作（前两张为摸牌打牌；1920-chi 为吃/跳过两种反应）。
-- 测试：在 v2 `.venv` 中运行 `pytest -q`，当前 18 passed（约 76 秒）；模型首次 CUDA 初始化耗时计入。
+- 测试：在 v2 `.venv` 中运行 `pytest -q`，当前 19 passed（约 79 秒）；模型首次 CUDA 初始化耗时计入。
 - 目前已支持：手牌、宝牌、四家牌河、自家吃/碰、吃牌响应、摸牌判断、行动计时器读取、计时器在露牌后无摸牌时的 `call_discard`（自家刚吃/碰后的切牌）阶段、非零供托/本场，以及友人场/宝牌双刃等可见标签下的“四人东/四人南”比赛类型。`tests/fixtures/game-step-now-call-discard.png` 是由 `game-step-now.png` 构造的阶段测试帧（非实战素材）；`tests/fixtures/hud-honba-kyotaku-1364.png` 是 v1 实测截图（含离开提示浮层），仅用于验证顶部 1 供托/3 本场可读。
-- 尚未实现：四张杠（自家 ankan/kakan/daiminkan）、对手副露、碰/杠/荣和目标推断、立直（自身/对手）状态、累计状态与回复、实时窗口抓取、UI、打包。HUD 的余牌/场风/计时器/计数依赖 RapidOCR，需继续扩充 fixture；`game-step-now.png` 说明副露几何存在重叠，后续仍需要更多 1364/1920 标准模式 fixture 验证。
+- 尚未实现：四张杠（自家 ankan/kakan/daiminkan）、对手副露的完整来源推断（当前对手碰/杠的 target 为占位合法值，仅用于结构完整的快照）、碰/杠/荣和目标推断、立直（自身/对手）状态、累计状态与回复、实时窗口抓取、UI、打包。对手副露目前仅在参考截图中的左家三张發碰验证过，仍需要真实对局里右家/上家副露、多个副露与重叠牌的 fixture；`game-step-now.png` 说明副露几何存在重叠，后续仍需要更多 1364/1920 标准模式 fixture 验证。HUD 的余牌/场风/计时器/计数依赖 RapidOCR，也需继续扩充 fixture。

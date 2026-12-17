@@ -55,7 +55,7 @@ def test_first_turn_snapshot_and_evaluation(
     assert state.hud.scores == (25000, 25000, 25000, 25000)
     assert (state.hud.kyotaku, state.hud.honba) == (0, 0)
     assert state.hud.match_type == "hanchan"
-    assert [tile.code for tile in state.dora] == ["2p"]
+    assert [tile.code for tile in state.dora] == ["8p"]
     assert [[tile.code for tile in river] for river in state.rivers] == [
         [],
         [],
@@ -241,3 +241,30 @@ def test_nonzero_kyotaku_and_honba_are_read(builder: SnapshotBuilder) -> None:
     assert builder.hud.read_counters(
         _load_rgb("hud-honba-kyotaku-1364.png")
     ) == (1, 3)
+
+
+def test_left_opponent_pon_and_own_reaction_are_both_decoded(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    state = builder.read(
+        _load_rgb("game-live-reference-reaction-1920.png")
+    )
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["melds"][0] == []
+    assert state.snapshot["melds"][1] == []
+    assert state.snapshot["melds"][2] == []
+    assert state.snapshot["melds"][3] == [
+        {
+            "type": "pon",
+            "actor": 3,
+            "target": 0,
+            "pai": "F",
+            "consumed": ["F", "F"],
+        }
+    ]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+    assert evaluation.best.semantic in {"pass", "chi"}

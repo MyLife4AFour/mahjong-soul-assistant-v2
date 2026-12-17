@@ -19,9 +19,11 @@ from mahjong_v2.vision.layout import (
     VisionError,
     detect_dora,
     detect_hand,
+    detect_opponent_melds,
     detect_rivers,
     detect_self_melds,
     drawn_index,
+    tile_white_min,
     to_mjai,
 )
 from mahjong_v2.vision.pjura import PjuraModel
@@ -76,6 +78,25 @@ def _meld_event(group: Sequence[TileBox]) -> dict[str, Any]:
     raise VisionError("四张副露（杠）暂未支持")
 
 
+def _opponent_meld_event(seat: int, group: Sequence[TileBox]) -> dict[str, Any]:
+    codes = [to_mjai(tile.code) for tile in group]
+    if len(codes) != 3:
+        raise VisionError("对手四张副露（杠）暂未支持")
+    kind = "pon" if len({_deaka_mjai(code) for code in codes}) == 1 else "chi"
+    # Chi always comes from the player on the caller's left.  For a pon the
+    # called player cannot be identified from the single frame yet; pick the
+    # next seat cyclically so the event is structurally valid.  It does not
+    # change the concealed hand or the visible tile set.
+    target = (seat - 1) % 4 if kind == "chi" else (seat + 1) % 4
+    return {
+        "type": kind,
+        "actor": seat,
+        "target": target,
+        "pai": codes[0],
+        "consumed": codes[1:],
+    }
+
+
 class SnapshotBuilder:
     """Caches the pjura model and RapidOCR HUD reader."""
 
@@ -89,8 +110,9 @@ class SnapshotBuilder:
 
     def read(self, rgb: np.ndarray) -> VisibleState:
         height, width = rgb.shape[:2]
-        hand = detect_hand(rgb, self.model)
-        dora = detect_dora(rgb, self.model)
+        pixel_min = tile_white_min(rgb)
+        hand = detect_hand(rgb, self.model, pixel_min=pixel_min)
+        dora = detect_dora(rgb, self.model, pixel_min=pixel_min)
         if not 1 <= len(dora) <= 5:
             raise VisionError(f"宝牌指示牌数量异常: {len(dora)}")
         hud = self.hud.read(rgb)
@@ -99,12 +121,19 @@ class SnapshotBuilder:
             rgb,
             self.model,
             hand_geometry=[tile.box for tile in hand],
+            pixel_min=pixel_min,
+        )
+        opponent_melds = detect_opponent_melds(
+            rgb, self.model, pixel_min=pixel_min
         )
         melds: list[list[dict[str, Any]]] = [
             [_meld_event(group) for group in self_melds],
-            [],
-            [],
-            [],
+        ] + [
+            [
+                _opponent_meld_event(seat, group)
+                for group in opponent_melds[seat]
+            ]
+            for seat in (1, 2, 3)
         ]
         drawn = drawn_index(
             hand,
@@ -118,7 +147,7 @@ class SnapshotBuilder:
             else hand
         )
         actions = self.hud.call_actions(rgb)
-        rivers = detect_rivers(rgb, self.model)
+        rivers = detect_rivers(rgb, self.model, pixel_min=pixel_min)
         concealed_count = 13 - 3 * len(self_melds)
 
         if draw is not None:

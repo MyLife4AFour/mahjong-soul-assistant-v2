@@ -6,10 +6,11 @@
 - 环境：`.venv`（Python 3.12.16），GPU 可用（CUDAExecutionProvider）。
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
-- 最新验证：`pytest -q` → **18 passed**（约 76 秒），以下功能均已覆盖测试：
+- 最新验证：`pytest -q` → **19 passed**（约 79 秒），以下功能均已覆盖测试：
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
   - 手牌、宝牌、四家牌河、自家吃/碰（含重叠组件拆分）、吃牌响应。
+  - 对手副露：按参考 1366/1920 三段边家副露区旋转后用 pjura 分类；左家三张發碰已由参考截图 fixture `game-live-reference-reaction-1920.png` 验证并进入 Mortal 快照。右/上家区域逻辑相同但暂无真实 fixture；单帧对手碰的 target 目前是占位合法值。
   - 摸牌判断（任意位置升高牌 + 右端空位）、行动计时器。
   - 无摸牌但计时器可见且有自家副露时的 `call_discard`，`last_call` 可用。
   - 非零供托/本场（`hud-honba-kyotaku-1364.png` 实测 1 供托 / 3 本场）。
@@ -22,12 +23,12 @@
 - `src/mahjong_v2/vision/layout.py`：手牌/宝牌/牌河/自家副露/HUD/计时器/计数/比赛类型。
 - `src/mahjong_v2/state/snapshot.py`：把一帧画面变成 Mortal 可见快照。
 - `src/mahjong_v2/engine/mortal.py`：Mortal ONNX 动作解码与评估。
-- `tests/`：18 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`）。
+- `tests/`：19 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png` 与 5 张参考项目 demo 截图裁剪）。
 
 ## 明天继续的第一批事项
 
 1. 先跑一次 `pytest -q` 确认环境；查看 `git log`/`git status`。
-2. 对手副露（左/右/上家），需要现代标准模式 1364/1920 的可靠 fixture。
+2. 对手副露：补齐右家/上家、多副露的可靠标准模式 fixture；推断对手碰/杠被叫牌来源（当前占位）。
 3. 四张杠（自家 ankan/kakan/daiminkan）与杠后宝牌/岭上处理。
 4. 碰/杠/荣和（以及吃/碰/杠）目标推断：目前多数只能推成 target=3。
 5. 立直状态（自身/对手）、立直后见逃/临时振听、对手鸣牌、累计状态与回复。
