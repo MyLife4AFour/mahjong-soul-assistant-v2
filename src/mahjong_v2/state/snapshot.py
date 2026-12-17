@@ -28,6 +28,7 @@ from mahjong_v2.vision.layout import (
     to_mjai,
 )
 from mahjong_v2.vision.pjura import PjuraModel
+from mahjong_v2.vision.reaction import find_highlighted_discard
 from mahjong_v2.vision.riichi import detect_riichi_sticks
 
 
@@ -198,12 +199,16 @@ class SnapshotBuilder:
                         f"手牌张数异常: 暗手 {len(hand)} 张"
                         f"（应有 {concealed_count} 张）"
                     )
-                if "chi" in actions:
+                highlighted = find_highlighted_discard(rgb, rivers)
+                if highlighted is not None:
+                    target, reaction_tile_box, _score = highlighted
+                    reaction_tile = to_mjai(reaction_tile_box.code)
+                elif "chi" in actions:
                     target = 3
                     if not rivers[target]:
                         raise VisionError("吃牌提示缺少上家河牌")
                     reaction_tile = to_mjai(rivers[target][-1].code)
-                elif "pon" in actions and "ron" not in actions:
+                elif "pon" in actions and "win" not in actions:
                     candidates = _pon_candidates(hand, rivers)
                     if len(candidates) != 1:
                         raise VisionError(
@@ -212,7 +217,7 @@ class SnapshotBuilder:
                     target, reaction_tile = candidates[0]
                 else:
                     raise VisionError(
-                        "当前鸣牌提示需要目标推断，暂仅支持吃/碰: "
+                        "当前鸣牌提示需要目标推断，且未定位到高亮弃牌: "
                         + ",".join(actions)
                     )
                 phase = "reaction"

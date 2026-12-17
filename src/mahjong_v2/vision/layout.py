@@ -569,7 +569,9 @@ _CALL_BANNER_BOX = (0.2933, 0.6389, 0.6598, 0.8083)  # 400,490,900,620 at 1364x7
 _CALL_BANNER_COLOURS: dict[str, tuple[tuple[int, int], int, int]] = {
     "chi": ((65, 90), 120, 70),
     "pon": ((92, 106), 170, 80),
-    "ron": ((172, 18), 170, 110),
+    # Red/orange banners: hue 0 is a win (和) banner, hue ~12 is reach (立直).
+    # The hue is disambiguated per connected component below.
+    "win": ((172, 18), 170, 110),
     "prompt": ((125, 155), 150, 80),
 }
 _CALL_BANNER_MIN_AREA = 1500.0
@@ -839,7 +841,18 @@ class HudReader:
                     continue
                 if area < 0.3 * banner_width * banner_height:
                     continue
-                found.add(label)
+                if label == "win":
+                    piece = mask[y : y + banner_height, x : x + banner_width]
+                    wrapped = hue[y : y + banner_height, x : x + banner_width][piece].astype(int)
+                    wrapped = np.where(wrapped >= 90, wrapped - 180, wrapped)
+                    banner_hue = float(np.median(wrapped)) if wrapped.size else None
+                    found.add(
+                        "reach"
+                        if banner_hue is not None and banner_hue >= 7
+                        else "win"
+                    )
+                else:
+                    found.add(label)
                 break
         return tuple(sorted(found))
 

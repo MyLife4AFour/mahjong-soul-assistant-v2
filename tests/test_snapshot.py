@@ -9,7 +9,13 @@ import pytest
 
 from mahjong_v2.engine import MortalSnapshotEngine
 from mahjong_v2.state.snapshot import SnapshotBuilder
-from mahjong_v2.vision.layout import VisionError, to_mjai
+from mahjong_v2.vision.layout import (
+    VisionError,
+    detect_rivers,
+    tile_white_min,
+    to_mjai,
+)
+from mahjong_v2.vision.reaction import find_highlighted_discard
 from mahjong_v2.vision.riichi import detect_riichi_sticks
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -313,3 +319,33 @@ def test_pon_prompt_infers_the_discarder_from_river_tail(
     evaluation = engine.evaluate(state.snapshot)
     assert evaluation.legal_count > 0
     assert evaluation.best.semantic in {"pass", "pon"}
+
+
+def test_highlighted_discard_matches_the_visible_prompt_target(
+    builder: SnapshotBuilder,
+) -> None:
+    expected = {
+        "game-live-1920-chi.png": (3, "5p"),
+        "game-live-pon-1364.png": (2, "5z"),
+        "game-live-reference-reaction-1920.png": (3, "2p"),
+    }
+    for name, wanted in expected.items():
+        rgb = _load_rgb(name)
+        rivers = detect_rivers(rgb, builder.model, pixel_min=tile_white_min(rgb))
+        highlighted = find_highlighted_discard(rgb, rivers)
+        assert highlighted is not None, name
+        seat, tile, score = highlighted
+        assert (seat, tile.code) == wanted
+        assert score > 0
+
+    rgb = _load_rgb("game-live-first-turn.png")
+    rivers = detect_rivers(rgb, builder.model, pixel_min=tile_white_min(rgb))
+    assert find_highlighted_discard(rgb, rivers) is None
+
+
+def test_reach_prompt_is_not_reported_as_a_win_prompt(
+    builder: SnapshotBuilder,
+) -> None:
+    assert builder.hud.call_actions(
+        _load_rgb("game-live-reference-riichi-1920.png")
+    ) == ("reach",)
