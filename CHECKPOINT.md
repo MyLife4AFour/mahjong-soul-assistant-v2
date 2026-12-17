@@ -6,6 +6,7 @@
 - 环境：`.venv`（Python 3.12.16），GPU 可用（CUDAExecutionProvider）。
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
+- 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
 - 最新验证：`pytest -q` → **33 passed**（约 10 秒），以下功能均已覆盖测试：
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
@@ -17,7 +18,7 @@
   - 无摸牌但计时器可见且有自家副露时的 `call_discard`，`last_call` 可用。
   - 非零供托/本场（`hud-honba-kyotaku-1364.png` 实测 1 供托 / 3 本场）。
   - 比赛类型（四人东/四人南）。
-  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。修复后真实对局中捕获的“吃”提示（`live-reaction-110802.png`、`live2-reaction-111655.png`）UI 显示“跳过”响应建议（`scratch/desktop-v2-live-response-verified.png`）。PyInstaller one-dir 打包已完成（`dist\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`）；打包版截图模式和普通回合自动监控已验证，实时响应的打包版长效循环仍待继续验证。
+  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。修复后真实对局中捕获的“吃”提示（`live-reaction-110802.png`、`live2-reaction-111655.png`）源码版 UI 显示“跳过”响应建议（`scratch/desktop-v2-live-response-verified.png`）。PyInstaller one-dir 打包已完成（`dist\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`）；打包版截图模式和普通回合自动监控已验证，打包版自动监控也在真实“吃”提示中显示“跳过”（`scratch/desktop-v2-packaged-live-response.png`）。更长时间/更多提示类型的打包版自动监控仍待继续验证。
   - HUD 性能：PP-OCR recognition-only 紧凑 crop + 慢速回退；暖机单帧 `SnapshotBuilder.read` 0.33–0.46s，首次读取 1.39s，冷启动 CLI 到建议 3.77s（此前 19.26s）。
 
 ## 关键文件
@@ -33,14 +34,14 @@
 - `src/mahjong_v2/capture.py`、`src/mahjong_v2/cli.py`、`src/mahjong_v2/app.py`：抓屏、命令行、桌面 UI。
 - `tests/`：33 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png` 与 5 张参考项目 demo 截图裁剪）。
 
-## 明天继续的第一批事项
+## 继续事项
 
 1. 先跑一次 `pytest -q` 确认环境；查看 `git log`/`git status`。
 2. 对手副露：补齐右家/上家、多副露、杠的可靠标准模式 fixture；推断对手副露被叫牌来源（当前碰的 target 为占位）。
 3. 四张杠（自家 ankan/kakan/daiminkan）与杠后宝牌/岭上处理。
 4. 大明杠/四张杠（含事件构造）fixture 与端到端验证；多个对手河牌同时有响应时的高亮/箭头联合判定；自家立直与立直时横置牌。
 5. 立直状态（自身/对手）、立直后见逃/临时振听、对手鸣牌、累计状态与回复。
-6. 真实碰/杠/荣和提示的连续监控验收、打包版自动监控实时响应的长效验证，以及最终 E 盘安装与桌面快捷方式更新（当前 v1 快捷方式仍指向旧版）。
+6. 真实碰/杠/荣和提示的连续监控验收、打包版自动监控实时响应的长效验证。最终 E 盘安装与桌面快捷方式更新已完成（见顶部“安装”条目）。
 7. 当前 HUD 的快速路径已使用 recognition-only OCR 并保留检测回退；继续获取 1364/1920 标准模式 fixture，并注意 `game-step-now.png` 本身是“宝牌双刃”活动模式（额外宝牌，不能直接做 Mortal 端到端样本）。
 
 ## 恢复命令
