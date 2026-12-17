@@ -49,7 +49,7 @@
 ## 最新安装版验收
 
 - 提交 `a8f185b` 的 E 盘安装版已在真实 1920×1080 友人场 CPU 对局中完成自动监控响应验收：13:19:09 左家 8m“吃”提示帧（`scratch/round17-reaction-131909.png`）出现后，UI 约 2 秒内显示“跳过 99.2% / 吃八万 0.8%”（`scratch/round17-ui-plus2.png`、`scratch/round17-ui-strategy-crop.png`、`scratch/round17-ui-candidates-crop.png`）；提示超时/离开弹窗时恢复“等待你的回合…”。
-- 当前安装版为 `ac81b65`（2026-12-17 13:43 重打包）：在 `a8f185b` 实时响应验收基础上加入横置牌 `kakan` 事件识别，pytest 49 passed；已用 `game-live-left-pon-kan-1920.png` 做安装版单帧启动冒烟（`scratch/desktop-v2-installed-ac81b65-kan.png`，显示“打九万”）。
+- 当前安装版为 `5cf7d0e`：在 `a8f185b` 实时响应验收基础上加入横置牌 `kakan` 事件识别、按可见响应按钮过滤引擎建议（`reaction_allowed_semantics`），pytest 51 passed。
 
 ## 恢复命令
 
