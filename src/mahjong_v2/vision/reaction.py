@@ -12,6 +12,14 @@ from mahjong_v2.vision.layout import TileBox
 _HIGHLIGHT_MIN_SCORE = 50.0
 
 
+def _base_code(code: str) -> str:
+    if code.endswith("r") and len(code) == 3:
+        return code[:2]
+    if len(code) == 2 and code[0] == "0":
+        return "5" + code[1]
+    return code
+
+
 def highlight_mask(rgb: np.ndarray) -> np.ndarray:
     """Return a binary mask for the green/cyan glow around a called tile."""
 
@@ -52,6 +60,7 @@ def find_highlighted_discard(
     rgb: np.ndarray,
     rivers: Sequence[Sequence[TileBox]],
     seats: Iterable[int] | None = None,
+    candidate_bases: Iterable[str] | None = None,
 ) -> tuple[int, TileBox, float] | None:
     """Return (seat, tile, score) for the strongest highlighted river tail.
 
@@ -60,6 +69,9 @@ def find_highlighted_discard(
     score is the count of green/cyan glow pixels in a small ring around the
     tile, normalised by the image scale.  Frames without a prompt normally
     have no such ring; a strong single highlight is treated as the target.
+    When *candidate_bases* is given only tails whose tile can actually complete
+    an advertised action are considered, so a brighter glow on an unrelated
+    opponent's last discard cannot mask the real call target.
     """
 
     if len(rivers) != 4:
@@ -70,12 +82,19 @@ def find_highlighted_discard(
     mask = highlight_mask(rgb)
     best: tuple[int, TileBox, float] | None = None
     allowed = (1, 2, 3) if seats is None else tuple(seats)
+    allowed_bases = (
+        {_base_code(code) for code in candidate_bases}
+        if candidate_bases is not None
+        else None
+    )
     for seat in allowed:
         if seat not in (1, 2, 3):
             raise ValueError(f"invalid opponent seat: {seat}")
         if not rivers[seat]:
             continue
         tile = rivers[seat][-1]
+        if allowed_bases is not None and _base_code(tile.code) not in allowed_bases:
+            continue
         score = _ring_glow(mask, tile.box, margin) / (scale * scale)
         if score < _HIGHLIGHT_MIN_SCORE:
             continue

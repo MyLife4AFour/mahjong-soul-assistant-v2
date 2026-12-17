@@ -346,8 +346,16 @@ class SnapshotBuilder:
                 # global scan so that a ron highlight on another seat can
                 # still validate the reaction.
                 single_chi = set(actions) == {"chi"}
+                candidate_bases = reaction_candidates(
+                    [to_mjai(tile.code) for tile in concealed],
+                    len(self_melds),
+                    actions,
+                )
                 highlighted = find_highlighted_discard(
-                    rgb, rivers, seats=(3,) if single_chi else None
+                    rgb,
+                    rivers,
+                    seats=(3,) if single_chi else None,
+                    candidate_bases=candidate_bases,
                 )
                 target, reaction_tile = _reaction_resolution(
                     hand,
