@@ -236,3 +236,20 @@ def test_left_open_kan_3s_is_emitted_as_kakan(
     assert _meld_codes(melds[0]) == ["3s", "3s", "3s", "3s"]
     evaluation = engine.evaluate(state.snapshot)
     assert evaluation.legal_count >= 1
+
+
+def test_duplicate_red_fives_are_demoted_before_evaluation(
+    builder: SnapshotBuilder, engine: MortalSnapshotEngine
+) -> None:
+    # A bright right-seat pon can make pjura report two red five-mans in the
+    # same meld.  libriichi rejects that as a physical tile conflict; the
+    # builder must keep at most one red five per suit before evaluation.
+    state = builder.read(_load_rgb("game-live-red-five-conflict-1920.png"))
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    pon = next(m for m in state.snapshot["melds"][1] if m["type"] == "pon")
+    assert pon["pai"] == "5mr"
+    assert pon["consumed"] == ["5m", "5m"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count >= 1
+    assert any(c.semantic == "pass" for c in evaluation.candidates)

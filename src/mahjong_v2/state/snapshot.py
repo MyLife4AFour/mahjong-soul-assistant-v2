@@ -355,6 +355,51 @@ def _reclassify_reaction_tails(
     return tuple(tuple(river) for river in updated)
 
 
+def _limit_red_fives(snapshot: dict[str, Any]) -> None:
+    """Keep at most one red five per suit in a model-facing snapshot.
+
+    Bright or glowing opponent melds sometimes make pjura label several
+    ordinary fives as red fives (for example a pon containing two ``5mr``
+    tiles).  libriichi rejects such a snapshot with ``physical tile
+    conflict`` even when every visible tile count is otherwise valid.  Keep
+    the first red five encountered in the most reliable sources and demote
+    any duplicates; the tile code itself is otherwise unchanged.
+    """
+
+    kept: set[str] = set()
+
+    def normalize(code: str) -> str:
+        if code not in ("5mr", "5pr", "5sr"):
+            return code
+        suit = code[1]
+        if suit in kept:
+            return f"5{suit}"
+        kept.add(suit)
+        return code
+
+    snapshot["hand"] = [normalize(code) for code in snapshot["hand"]]
+    if snapshot.get("draw") is not None:
+        snapshot["draw"] = normalize(snapshot["draw"])
+    snapshot["dora"] = [normalize(code) for code in snapshot["dora"]]
+    own_melds = snapshot["melds"][0]
+    for meld in own_melds:
+        if meld.get("pai"):
+            meld["pai"] = normalize(meld["pai"])
+        if "consumed" in meld:
+            meld["consumed"] = [normalize(code) for code in meld["consumed"]]
+    for river in snapshot["rivers"]:
+        for item in river:
+            item["tile"] = normalize(item["tile"])
+    for player_melds in snapshot["melds"][1:]:
+        for meld in player_melds:
+            if meld.get("pai"):
+                meld["pai"] = normalize(meld["pai"])
+            if "consumed" in meld:
+                meld["consumed"] = [normalize(code) for code in meld["consumed"]]
+    if snapshot.get("reaction_tile"):
+        snapshot["reaction_tile"] = normalize(snapshot["reaction_tile"])
+
+
 class SnapshotBuilder:
     """Caches the pjura model and RapidOCR HUD reader."""
 
@@ -598,6 +643,7 @@ class SnapshotBuilder:
                 melds[0][0] if phase == "call_discard" else None
             ),
         }
+        _limit_red_fives(snapshot)
         return VisibleState(
             snapshot=snapshot,
             hud=hud,
