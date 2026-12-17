@@ -7,6 +7,7 @@ opponent hands and unobservable event history are never invented.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -27,6 +28,7 @@ from mahjong_v2.vision.layout import (
     to_mjai,
 )
 from mahjong_v2.vision.pjura import PjuraModel
+from mahjong_v2.vision.riichi import detect_riichi_sticks
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +99,32 @@ def _opponent_meld_event(seat: int, group: Sequence[TileBox]) -> dict[str, Any]:
     }
 
 
+def _pon_candidates(
+    hand: Sequence[TileBox],
+    rivers: Sequence[Sequence[TileBox]],
+) -> list[tuple[int, str]]:
+    """Opponent river tails that complete a pair in our concealed hand.
+
+    A real pon prompt has exactly one discard behind it.  If more than one
+    opponent's last tile matches a pair, the single frame does not identify
+    which discard is being highlighted; we refuse to guess instead of handing
+    the engine an invented target.
+    """
+
+    counts = Counter(
+        _deaka_mjai(to_mjai(tile.code)) for tile in hand
+    )
+    found: list[tuple[int, str]] = []
+    for seat in (1, 2, 3):
+        if not rivers[seat]:
+            continue
+        tile = rivers[seat][-1]
+        code = to_mjai(tile.code)
+        if counts[_deaka_mjai(code)] >= 2:
+            found.append((seat, code))
+    return found
+
+
 class SnapshotBuilder:
     """Caches the pjura model and RapidOCR HUD reader."""
 
@@ -148,6 +176,7 @@ class SnapshotBuilder:
         )
         actions = self.hud.call_actions(rgb)
         rivers = detect_rivers(rgb, self.model, pixel_min=pixel_min)
+        riichi = detect_riichi_sticks(rgb)
         concealed_count = 13 - 3 * len(self_melds)
 
         if draw is not None:
@@ -174,9 +203,16 @@ class SnapshotBuilder:
                     if not rivers[target]:
                         raise VisionError("吃牌提示缺少上家河牌")
                     reaction_tile = to_mjai(rivers[target][-1].code)
+                elif "pon" in actions and "ron" not in actions:
+                    candidates = _pon_candidates(hand, rivers)
+                    if len(candidates) != 1:
+                        raise VisionError(
+                            f"无法唯一确定碰牌来源: {len(candidates)} 个候选"
+                        )
+                    target, reaction_tile = candidates[0]
                 else:
                     raise VisionError(
-                        "当前鸣牌提示需要目标推断，暂仅支持吃牌: "
+                        "当前鸣牌提示需要目标推断，暂仅支持吃/碰: "
                         + ",".join(actions)
                     )
                 phase = "reaction"
@@ -216,7 +252,7 @@ class SnapshotBuilder:
             "dora": [to_mjai(tile.code) for tile in dora],
             "rivers": [_river_items(river) for river in rivers],
             "melds": melds,
-            "riichi": [False, False, False, False],
+            "riichi": list(riichi),
             "phase": phase,
             "target": target,
             "reaction_tile": reaction_tile,

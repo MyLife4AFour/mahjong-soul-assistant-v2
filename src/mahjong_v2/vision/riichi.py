@@ -1,0 +1,93 @@
+"""Detect accepted riichi sticks on the centre board.
+
+Mahjong Soul shows each accepted riichi deposit as a white bar with a red dot
+in front of the declaring seat.  The four fixed zones are measured on a
+1366x768 client and scaled to the captured frame.  The red dot is required so
+that the light-coloured border of the centre widget is not mistaken for a
+stick.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+_BASE_WIDTH = 1366.0
+_BASE_HEIGHT = 768.0
+_ZONES: dict[str, tuple[int, int, int, int]] = {
+    "self": (600, 345, 170, 43),
+    "right": (758, 250, 50, 110),
+    "top": (600, 232, 170, 50),
+    "left": (558, 250, 50, 110),
+}
+_ORDER = ("self", "right", "top", "left")
+
+_MIN_LONG = 45.0
+_MIN_SHORT = 8.0
+_MIN_ELONGATION = 3.5
+_MIN_FILL = 0.5
+_MIN_RED_AREA = 8.0
+
+
+def _red_dot_pixels(sub_hsv: np.ndarray) -> int:
+    red = (
+        ((sub_hsv[:, :, 0] <= 10) | (sub_hsv[:, :, 0] >= 170))
+        & (sub_hsv[:, :, 1] >= 120)
+        & (sub_hsv[:, :, 2] >= 120)
+    )
+    return int(red.sum())
+
+
+def detect_riichi_sticks(rgb: np.ndarray) -> tuple[bool, bool, bool, bool]:
+    """Return riichi-stick presence for (self, right, top, left)."""
+
+    height, width = rgb.shape[:2]
+    sx = width / _BASE_WIDTH
+    sy = height / _BASE_HEIGHT
+    scale = (sx + sy) / 2.0
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    found: list[bool] = []
+
+    for name in _ORDER:
+        x, y, w, h = _ZONES[name]
+        x0 = max(0, int(round(x * sx)))
+        y0 = max(0, int(round(y * sy)))
+        x1 = min(width, int(round((x + w) * sx)))
+        y1 = min(height, int(round((y + h) * sy)))
+        present = False
+        if x1 > x0 and y1 > y0:
+            zone = hsv[y0:y1, x0:x1]
+            white = (
+                (zone[:, :, 1] <= 50) & (zone[:, :, 2] >= 200)
+            ).astype(np.uint8)
+            count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
+                white
+            )
+            for index in range(1, count):
+                bx, by, bw, bh, area = (
+                    int(value) for value in stats[index]
+                )
+                long_side = max(bw, bh)
+                short_side = min(bw, bh)
+                if short_side <= 0:
+                    continue
+                if (
+                    long_side < _MIN_LONG * scale
+                    or short_side < _MIN_SHORT * scale
+                    or long_side < _MIN_ELONGATION * short_side
+                    or area < _MIN_FILL * bw * bh
+                ):
+                    continue
+                pad = max(1, int(round(2 * scale)))
+                sub = zone[
+                    max(0, by - pad) : min(zone.shape[0], by + bh + pad),
+                    max(0, bx - pad) : min(zone.shape[1], bx + bw + pad),
+                ]
+                if _red_dot_pixels(sub) < max(
+                    4, int(_MIN_RED_AREA * scale * scale)
+                ):
+                    continue
+                present = True
+                break
+        found.append(present)
+    return tuple(found)  # type: ignore[return-value]

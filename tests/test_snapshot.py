@@ -10,6 +10,7 @@ import pytest
 from mahjong_v2.engine import MortalSnapshotEngine
 from mahjong_v2.state.snapshot import SnapshotBuilder
 from mahjong_v2.vision.layout import VisionError, to_mjai
+from mahjong_v2.vision.riichi import detect_riichi_sticks
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -268,3 +269,47 @@ def test_left_opponent_pon_and_own_reaction_are_both_decoded(
     evaluation = engine.evaluate(state.snapshot)
     assert evaluation.legal_count > 0
     assert evaluation.best.semantic in {"pass", "chi"}
+
+
+def test_riichi_sticks_ignore_bright_borders_and_decode_opponent_riichi(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The bright border around the centre widget is elongated and white, but
+    # has no red dot.  These frames must not produce phantom riichi markers.
+    assert detect_riichi_sticks(_load_rgb("game-live-first-turn.png")) == (
+        False,
+        False,
+        False,
+        False,
+    )
+    assert detect_riichi_sticks(_load_rgb("game-live-1920-turn.png")) == (
+        False,
+        False,
+        False,
+        False,
+    )
+
+    state = builder.read(
+        _load_rgb("game-live-reference-opponent-riichi-1920.png")
+    )
+    assert state.snapshot["riichi"] == [False, True, False, False]
+    assert state.snapshot["melds"][0]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+
+
+def test_pon_prompt_infers_the_discarder_from_river_tail(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    state = builder.read(_load_rgb("game-live-pon-1364.png"))
+    assert state.actions == ("pon",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 2
+    assert state.snapshot["reaction_tile"] == "P"
+    assert state.snapshot["melds"][2] == []
+    assert [tile.code for tile in state.rivers[2]] == ["5z"]
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+    assert evaluation.best.semantic in {"pass", "pon"}
