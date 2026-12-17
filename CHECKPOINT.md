@@ -17,7 +17,7 @@
   - 无摸牌但计时器可见且有自家副露时的 `call_discard`，`last_call` 可用。
   - 非零供托/本场（`hud-honba-kyotaku-1364.png` 实测 1 供托 / 3 本场）。
   - 比赛类型（四人东/四人南）。
-  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。
+  - 桌面 UI：独立 PySide6 窗口（自动监控/单帧分析/固定截图分析）、`ui_format.py` 展示文本与候选卡、`capture.py` 窗口客户区抓取（WGC + PrintWindow 回退）、`cli.py` 的 `capture`/`analyze`。真实 1920×1080 友人场 CPU 对局已验证连续自动监控：己方回合显示“打三筒”并随读取刷新（余62→余42），CPU 回合计时切换到“等待你的回合…”。
   - HUD 性能：PP-OCR recognition-only 紧凑 crop + 慢速回退；暖机单帧 `SnapshotBuilder.read` 0.33–0.46s，首次读取 1.39s，冷启动 CLI 到建议 3.77s（此前 19.26s）。
 
 ## 关键文件
@@ -40,7 +40,7 @@
 3. 四张杠（自家 ankan/kakan/daiminkan）与杠后宝牌/岭上处理。
 4. 大明杠/四张杠（含事件构造）fixture 与端到端验证；多个对手河牌同时有响应时的高亮/箭头联合判定；自家立直与立直时横置牌。
 5. 立直状态（自身/对手）、立直后见逃/临时振听、对手鸣牌、累计状态与回复。
-6. 真实游戏窗口连续抓取/监控验收、PyInstaller 打包与启动验证。
+6. 真实响应提示（吃/碰/杠/荣和）的连续监控验收、PyInstaller 打包与启动验证。
 7. 当前 HUD 的快速路径已使用 recognition-only OCR 并保留检测回退；继续获取 1364/1920 标准模式 fixture，并注意 `game-step-now.png` 本身是“宝牌双刃”活动模式（额外宝牌，不能直接做 Mortal 端到端样本）。
 
 ## 恢复命令
