@@ -50,7 +50,7 @@
 ## 最新安装版验收
 
 - 提交 `a8f185b` 的 E 盘安装版已在真实 1920×1080 友人场 CPU 对局中完成自动监控响应验收：13:19:09 左家 8m“吃”提示帧（`scratch/round17-reaction-131909.png`）出现后，UI 约 2 秒内显示“跳过 99.2% / 吃八万 0.8%”（`scratch/round17-ui-plus2.png`、`scratch/round17-ui-strategy-crop.png`、`scratch/round17-ui-candidates-crop.png`）；提示超时/离开弹窗时恢复“等待你的回合…”。
-- 当前安装版由 `03ea0da` 重新打包，PyInstaller one-dir 二进制 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`（SHA256 `D5BB5977FD62DD64A329F4B7941D4AE994B3B88EE0340AB08B385764AE352FC0`）；用安装版 `--screenshot` 验证真实 1882 自碰 1p 帧并显示“打二索”（证据 `scratch/desktop-v2-installed-201p-2.png`）。此前 `ef06055` 已加入遮挡/低置信度对手暗杠恢复；当前源码在 `ef06055` 基础上包含右/上家副露、唯一候选回退、16:9 归一化、审计修复与自家 1p 嵌套白点过滤，pytest 76 passed、1 xfailed（xfail 为右家 5p6p7p 已知限制）。
+- 当前安装版由 `fd12cd7` 重新打包，PyInstaller one-dir 二进制 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`（SHA256 `8885ABFA4182ED4AC15F56A926332C396BB7DF85F979FD4F56DAC6915F736749`）；用安装版 `--screenshot` 验证真实 1882 自碰 1p 帧并显示“打二索”（证据 `scratch/desktop-v2-installed-201p-2.png`），并在真实左家 3s 加杠 fixture 上验证显示“跳过 68.8% / 吃一万 31.2%”（证据 `scratch/desktop-v2-installed-kakan.png`）。此前 `ef06055` 已加入遮挡/低置信度对手暗杠恢复；当前源码在 `ef06055` 基础上包含右/上家副露、唯一候选回退、16:9 归一化、审计修复、自家 1p 嵌套白点过滤与左家 3s 加杠识别，pytest 77 passed、1 xfailed（xfail 为右家 5p6p7p 已知限制）。
 
 ## 恢复命令
 
