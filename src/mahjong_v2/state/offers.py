@@ -158,6 +158,16 @@ def reaction_candidates(
             constraints.append(pon_candidates(concealed))
         elif label == "kan":
             constraints.append(kan_candidates(concealed))
+        elif label in {"prompt", "call"}:
+            # Some call banners (notably kan) have no measured hue and are
+            # exposed as a generic "prompt" by the vision layer.  Treat them
+            # as any call: the engine's legal-action mask decides whether a
+            # chi, pon or daiminkan is actually available.
+            constraints.append(
+                chi_candidates(concealed)
+                | pon_candidates(concealed)
+                | kan_candidates(concealed)
+            )
         elif label in {"win", "ron", "tsumo"}:
             constraints.append(win_candidates(concealed, open_melds))
     if not constraints:

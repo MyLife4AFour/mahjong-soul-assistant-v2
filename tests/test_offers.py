@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from mahjong_v2.state.offers import (
     chi_candidates,
+    kan_candidates,
+    pon_candidates,
     reaction_candidates,
     win_candidates,
 )
@@ -40,3 +42,13 @@ def test_closed_hand_special_wins_are_recognized() -> None:
         "P",
         "F",
     }
+
+
+def test_generic_call_prompt_allows_chi_pon_and_kan_candidates() -> None:
+    hand = ["2m", "2m", "3p", "3p", "3p", "4p", "5p"]
+    expected = (
+        chi_candidates(hand) | pon_candidates(hand) | kan_candidates(hand)
+    )
+    assert "3p" in expected  # pon/kan of the triplet
+    assert "6p" in expected  # chi with 4p/5p
+    assert reaction_candidates(hand, 2, ("prompt",)) == expected

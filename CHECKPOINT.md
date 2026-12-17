@@ -7,13 +7,13 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **37 passed**（约 11 秒），以下功能均已覆盖测试：
+- 最新验证：`pytest -q` → **39 passed**（约 11 秒），以下功能均已覆盖测试：
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
   - 手牌、宝牌、四家牌河（4×6 槽位网格 + 牌面组件精修）、自家吃/碰（含重叠组件拆分）、吃牌响应、碰牌响应及唯一来源推断。
   - 对手副露：按参考 1366/1920 三段边家副露区旋转后用 pjura 分类；左家三张發碰已由参考截图 fixture `game-live-reference-reaction-1920.png` 验证并进入 Mortal 快照。右/上家区域逻辑相同但暂无真实 fixture；单帧对手碰的 target 目前是占位合法值。
   - 立直棒：`vision/riichi.py` 按 1366/768 的四个固定区检测默认样式白色棒，并要求棒内存在红色圆点；`game-live-reference-opponent-riichi-1920.png` 的右家立直已验证，中心亮边框等假阳性被红点条件过滤。自家立直/非默认立直棒尚未实现。
-  - 响应目标：`vision/reaction.py` 的 `find_highlighted_discard` 对三家河尾（最后一张）计算绿色高亮环像素并选最强目标，且支持限定只检查某个座位；单一 `chi` 提示只检查左家河尾，避免右家河尾更亮高亮抢占。`game-live-1920-chi`（左家河尾 5p）、`game-live-pon-1364`（上家河尾 5z）、`game-live-reference-reaction-1920`（左家河尾 3s，参考面板“吃 三索”）、真实捕获 `game-live-chi-live-1920`（左家河尾 6p）均验证；河牌读取已改为 4×6 槽位网格（0/270/180/90 旋转）+ 最近白色牌面组件精修，`game-live-ron-chi-1920` 的河尾 6m 与荣和约束修正继续通过。响应按钮颜色用 hue 区分 `win`/`reach`（reach 为橙色 hue≥7），`test_reach_prompt_is_not_reported_as_a_win_prompt` 验证立直提示不会被当作和牌。`state/offers.py` 的暗手候选约束（吃/碰/杠/荣和）会校验或修正高亮结果：真实“吃+和”帧 `game-live-ron-chi-1920` 中河牌检测误报尾部 4z，按吃+荣和的交集中的 6m 修正目标河尾并得到荣和推荐（`test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints`）。
+  - 响应目标：`vision/reaction.py` 的 `find_highlighted_discard` 对三家河尾（最后一张）计算绿色高亮环像素并选最强目标，且支持限定只检查某个座位；单一 `chi` 提示只检查左家河尾，避免右家河尾更亮高亮抢占。`game-live-1920-chi`（左家河尾 5p）、`game-live-pon-1364`（上家河尾 5z）、`game-live-reference-reaction-1920`（左家河尾 3s，参考面板“吃 三索”）、真实捕获 `game-live-chi-live-1920`（左家河尾 6p）均验证；河牌读取已改为 4×6 槽位网格（0/270/180/90 旋转）+ 最近白色牌面组件精修，`game-live-ron-chi-1920` 的河尾 6m 与荣和约束修正继续通过。响应按钮颜色用 hue 区分 `win`/`reach`（reach 为橙色 hue≥7），`test_reach_prompt_is_not_reported_as_a_win_prompt` 验证立直提示不会被当作和牌。`state/offers.py` 的暗手候选约束（吃/碰/杠/荣和）会校验或修正高亮结果：真实“吃+和”帧 `game-live-ron-chi-1920` 中河牌检测误报尾部 4z，按吃+荣和的交集中的 6m 修正目标河尾并得到荣和推荐（`test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints`）。未测量色/通用 `prompt` 鸣牌按钮（例如杠）按吃/碰/杠候选并集推断，再由 Mortal 的合法动作掩码裁决；`test_generic_call_prompt_allows_chi_pon_and_kan_candidates` 与 `test_generic_call_prompt_uses_engine_legal_actions` 覆盖，UI 对暗杠/加杠/立直/自摸显示对应提示。
   - 摸牌判断（任意位置升高牌 + 右端空位）、行动计时器（含 `5+20` 这类带奖励秒数的房间倒计时；只取 `+` 前的实时秒数，修复漏判 `call_discard`）。
   - 无摸牌但计时器可见且有自家副露时的 `call_discard`，`last_call` 可用。
   - 非零供托/本场（`hud-honba-kyotaku-1364.png` 实测 1 供托 / 3 本场）。

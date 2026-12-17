@@ -326,6 +326,24 @@ def test_pon_prompt_infers_the_discarder_from_river_tail(
     assert evaluation.best.semantic in {"pass", "pon"}
 
 
+def test_generic_call_prompt_uses_engine_legal_actions(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        builder.hud, "call_actions", lambda _rgb: ("prompt",)
+    )
+    state = builder.read(_load_rgb("game-live-pon-1364.png"))
+    assert state.actions == ("prompt",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 2
+    assert state.snapshot["reaction_tile"] == "P"
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+    assert evaluation.best.semantic in {"pass", "pon"}
+
+
 def test_highlighted_discard_matches_the_visible_prompt_target(
     builder: SnapshotBuilder,
 ) -> None:

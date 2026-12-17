@@ -611,7 +611,12 @@ class MainWindow(QMainWindow):
         elif phase == "call_discard":
             detail = "刚完成鸣牌，选择要打出的牌"
         else:
-            detail = "轮到我方行动，选择要打出的牌"
+            detail = {
+                "riichi": "轮到我方行动，可以立直",
+                "ankan": "轮到我方行动，可以暗杠",
+                "kakan": "轮到我方行动，可以加杠",
+                "tsumo": "轮到我方行动，可以自摸和牌",
+            }.get(best.semantic, "轮到我方行动，选择要打出的牌")
         provider = payload.evaluation.provider.replace("ExecutionProvider", "")
         self.hero_detail.setText(f"{detail} · Mortal v3 · {provider}")
 
