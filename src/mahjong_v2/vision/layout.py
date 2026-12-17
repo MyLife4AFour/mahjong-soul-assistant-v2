@@ -1643,7 +1643,10 @@ class HudReader:
                     continue
                 if not (min_h * sy <= banner_height <= max_h * sy):
                     continue
-                if area < 0.3 * banner_width * banner_height:
+                # The Pom banner can be partially covered by the Chi banner or
+                # its glow; a real frame shows a fill ratio of ~0.27.  A 0.30
+                # gate silently dropped it and removed an available call.
+                if area < 0.25 * banner_width * banner_height:
                     continue
                 if label == "win":
                     piece = mask[y : y + banner_height, x : x + banner_width]

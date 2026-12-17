@@ -240,7 +240,9 @@ def test_synthetic_call_discard_frame_is_decoded(
     assert state.snapshot["phase"] == "call_discard"
     assert state.snapshot["draw"] is None
     assert state.snapshot["last_call"] is not None
-    assert state.snapshot["last_call"]["type"] == "pon"
+    # Own melds are stored newest-first; this fixture's newest call is the
+    # chi, not the older pon at the end of the meld list.
+    assert state.snapshot["last_call"]["type"] == "chi"
     assert state.snapshot["hand"] == [
         "6m", "8m", "5p", "6p", "7p", "3s", "3s", "1s",
     ]
@@ -379,6 +381,23 @@ def test_reach_prompt_is_not_reported_as_a_win_prompt(
     assert builder.hud.call_actions(
         _load_rgb("game-live-reference-riichi-1920.png")
     ) == ("reach",)
+
+
+def test_partly_covered_pon_banner_is_detected(
+    builder: SnapshotBuilder,
+) -> None:
+    # The Pon banner is partly covered by the Chi banner / its glow; its fill
+    # ratio is ~0.27.  Dropping it removes a legal, often best, call.
+    assert builder.hud.call_actions(
+        _load_rgb("game-live-pon-chi-banner-1920.png")
+    ) == ("chi", "pon")
+
+
+def test_top_seat_riichi_stick_is_detected() -> None:
+    # The top stick lies above the old top-zone y0=232 crop on 1364x767.
+    assert detect_riichi_sticks(
+        _load_rgb("game-live-real-top-riichi-6m-1364.png")
+    ) == (False, False, True, False)
 
 
 def test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints(
@@ -676,3 +695,12 @@ def test_away_auto_play_dialog_is_reported_as_not_our_turn(
 ) -> None:
     with pytest.raises(VisionError, match="未到己方回合"):
         builder.read(_load_rgb("game-live-away-1920.png"))
+
+
+def test_call_discard_uses_the_newest_own_meld_as_last_call(
+    builder: SnapshotBuilder,
+) -> None:
+    state = builder.read(_load_rgb("game-step-now-call-discard.png"))
+    assert state.snapshot["phase"] == "call_discard"
+    assert len(state.snapshot["melds"][0]) >= 2
+    assert state.snapshot["last_call"] == state.snapshot["melds"][0][0]

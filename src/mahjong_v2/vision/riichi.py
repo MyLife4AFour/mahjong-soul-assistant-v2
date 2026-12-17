@@ -25,7 +25,9 @@ _BASE_HEIGHT = 768.0
 _ZONES: dict[str, tuple[int, int, int, int]] = {
     "self": (600, 345, 170, 43),
     "right": (758, 250, 50, 110),
-    "top": (600, 232, 170, 50),
+    # The top stick sits visibly above the top of the centre widget; starting
+    # at y=232 clipped it completely on real 1364x767 captures.
+    "top": (600, 220, 170, 62),
     "left": (558, 250, 50, 110),
 }
 _ORDER = ("self", "right", "top", "left")

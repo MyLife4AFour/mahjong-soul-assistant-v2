@@ -512,15 +512,16 @@ class SnapshotBuilder:
                     )
                 phase = "reaction"
             elif (
-                hud.action_seconds is not None
-                and melds[0]
+                melds[0]
                 and len(hand) == concealed_count + 1
             ):
                 # After our own chi/pon we hold 13-3n tiles with no draw and
-                # the countdown is visible.  A call temporarily leaves us with
-                # 14-3n concealed tiles (the extra tile came from the call, not
-                # a draw).  The most recent meld is the call that created this
-                # call-discard phase.
+                # one extra tile; a call leaves us with 14-3n concealed tiles
+                # (the extra tile came from the call, not a draw).  Do not
+                # require the countdown OCR here: transient overlays can hide
+                # it, and treating a valid call-discard frame as a hand-count
+                # error was worse than the small risk of analysing a stale
+                # post-call frame.
                 phase = "call_discard"
                 target = None
                 reaction_tile = None
@@ -558,7 +559,7 @@ class SnapshotBuilder:
             "target": target,
             "reaction_tile": reaction_tile,
             "last_call": (
-                melds[0][-1] if phase == "call_discard" else None
+                melds[0][0] if phase == "call_discard" else None
             ),
         }
         return VisibleState(
