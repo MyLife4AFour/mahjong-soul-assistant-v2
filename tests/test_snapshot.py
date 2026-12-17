@@ -400,6 +400,27 @@ def test_top_seat_riichi_stick_is_detected() -> None:
     ) == (False, False, True, False)
 
 
+def test_own_pon_uses_unique_candidate_when_highlighted_tail_is_misread(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The glowing 8p at the right river tail is classified as 2s at ~0.40.
+    # The pon button plus a single 8p pair in hand leaves exactly one
+    # possible called tile; the glow says seat 1.  Keep the prompt instead
+    # of failing with "0 candidates" and appending a wrong tile.
+    state = builder.read(_load_rgb("game-live-self-pon-west-1364.png"))
+    assert state.actions == ("pon",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 1
+    assert state.snapshot["reaction_tile"] == "8p"
+    evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+    assert {candidate.semantic for candidate in evaluation.candidates} == {
+        "pass",
+        "pon",
+    }
+
+
 def test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints(
     builder: SnapshotBuilder,
     engine: MortalSnapshotEngine,

@@ -479,6 +479,24 @@ class SnapshotBuilder:
                         seats=(3,) if single_chi else None,
                         candidate_bases=candidate_bases,
                     )
+                    if highlighted is None and len(candidate_bases) == 1:
+                        # The button/hand constraints leave exactly one
+                        # possible called tile, but the highlighted tail was
+                        # misclassified (for example a glowing 8p read as
+                        # 2s).  Trust the glow's seat and the unique
+                        # candidate instead of losing the whole prompt.
+                        raw_highlight = find_highlighted_discard(
+                            rgb,
+                            rivers,
+                            seats=(3,) if single_chi else None,
+                        )
+                        if raw_highlight is not None:
+                            seat, tile, score = raw_highlight
+                            highlighted = (
+                                seat,
+                                replace(tile, code=next(iter(candidate_bases))),
+                                score,
+                            )
                     target, reaction_tile = _reaction_resolution(
                         hand,
                         concealed,
