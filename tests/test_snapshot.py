@@ -787,6 +787,9 @@ def test_self_four_melds_with_kakan_are_parsed_and_evaluated(
     assert snapshot["phase"] == "call_discard"
     assert snapshot["hand"] == ["8m", "9m"]
     assert snapshot["draw"] is None
+    # Open melds make riichi impossible; this frame must not inherit a false
+    # self-riichi flag from a mis-shaped river tile or a fixed stick zone.
+    assert snapshot["riichi"][0] is False
     own = snapshot["melds"][0]
     assert [meld["type"] for meld in own] == [
         "chi", "pon", "chi", "kakan",
