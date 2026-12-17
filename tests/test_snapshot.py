@@ -349,3 +349,25 @@ def test_reach_prompt_is_not_reported_as_a_win_prompt(
     assert builder.hud.call_actions(
         _load_rgb("game-live-reference-riichi-1920.png")
     ) == ("reach",)
+
+
+def test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # The left river detector sees the glow halo as an extra tile after the
+    # real 6m discard.  The hand and the chi+win buttons constrain the tile
+    # to {3m, 6m}; only 6m is in the target river, so it must be the new tail.
+    state = builder.read(_load_rgb("game-live-ron-chi-1920.png"))
+    assert state.actions == ("chi", "win")
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["reaction_tile"] == "6m"
+    assert state.snapshot["rivers"][3][-1] == {"tile": "6m"}
+    evaluation = engine.evaluate(state.snapshot)
+    assert {candidate.semantic for candidate in evaluation.candidates} == {
+        "pass",
+        "chi",
+        "ron",
+    }
+    assert evaluation.best.semantic == "ron"

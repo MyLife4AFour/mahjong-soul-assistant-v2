@@ -30,6 +30,7 @@ from mahjong_v2.vision.layout import (
 from mahjong_v2.vision.pjura import PjuraModel
 from mahjong_v2.vision.reaction import find_highlighted_discard
 from mahjong_v2.vision.riichi import detect_riichi_sticks
+from .offers import base_code, reaction_candidates
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,131 @@ def _pon_candidates(
     return found
 
 
+def _candidate_matches(
+    river: Sequence[TileBox], candidates: frozenset[str]
+) -> list[tuple[int, str]]:
+    matches: list[tuple[int, str]] = []
+    for index, tile in enumerate(river):
+        code = to_mjai(tile.code)
+        if base_code(code) in candidates:
+            matches.append((index, code))
+    return matches
+
+
+def _highlighted_candidate(
+    highlighted: tuple[int, TileBox, float] | None,
+    candidates: frozenset[str],
+    target_seat: int | None = None,
+) -> tuple[int | None, str | None]:
+    """Keep a highlighted tile only when the prompt constraints allow it."""
+
+    if highlighted is None or not candidates:
+        return target_seat, None
+    seat, tile, _score = highlighted
+    code = to_mjai(tile.code)
+    if target_seat is not None and seat != target_seat:
+        return target_seat, None
+    if base_code(code) not in candidates:
+        return target_seat, None
+    return seat, code
+
+
+def _reaction_resolution(
+    hand: Sequence[TileBox],
+    concealed: Sequence[TileBox],
+    rivers: Sequence[Sequence[TileBox]],
+    actions: Sequence[str],
+    highlighted: tuple[int, TileBox, float] | None,
+    open_melds: int,
+) -> tuple[int, str]:
+    """Resolve seat and tile of a call/ron prompt.
+
+    Action buttons and the concealed hand constrain the tile.  The glow is
+    deliberately not trusted when it points at a tile that cannot complete
+    any advertised action: our single-frame river detector can attach the
+    glow to an oversized halo component rather than to the actual tile.
+    """
+
+    concealed_codes = [to_mjai(tile.code) for tile in concealed]
+    candidates = reaction_candidates(concealed_codes, open_melds, actions)
+    if not candidates:
+        raise VisionError(
+            "无法根据暗手与提示推断被鸣出的牌: " + ",".join(actions)
+        )
+    lowered = {action.lower() for action in actions}
+    if "chi" in lowered:
+        target: int | None = 3
+    else:
+        target = None
+
+    highlight_seat, highlight_code = _highlighted_candidate(
+        highlighted, candidates, target
+    )
+    if target is None:
+        target = highlight_seat
+
+    if target is None:
+        located: list[tuple[int, list[tuple[int, str]]]] = []
+        for seat in (1, 2, 3):
+            matches = _candidate_matches(rivers[seat], candidates)
+            if matches:
+                located.append((seat, matches))
+        if len(located) == 1:
+            target = located[0][0]
+        elif "pon" in lowered and "win" not in lowered:
+            pon = _pon_candidates(hand, rivers)
+            if len(pon) == 1:
+                return pon[0]
+            raise VisionError(
+                f"无法唯一确定碰牌来源: {len(pon)} 个候选"
+            )
+        elif len(located) > 1:
+            raise VisionError(
+                "多个对手的河牌都包含候选被鸣牌，且未定位到高亮弃牌"
+            )
+        else:
+            raise VisionError(
+                "当前鸣牌提示需要目标推断，且未定位到高亮弃牌: "
+                + ",".join(actions)
+            )
+
+    if highlight_code is not None:
+        return target, highlight_code
+
+    matches = _candidate_matches(rivers[target], candidates)
+    matching_bases = {base_code(code) for _index, code in matches}
+    if len(matching_bases) == 1:
+        _index, code = matches[-1]
+        return target, code
+    if len(matching_bases) > 1:
+        raise VisionError(
+            f"{target} 家河牌中有多个候选被鸣牌，且未定位到高亮弃牌"
+        )
+    if len(candidates) == 1:
+        return target, next(iter(candidates))
+    raise VisionError(
+        "未在目标河牌或高亮区域中定位到被鸣出的牌: " + ",".join(actions)
+    )
+
+
+def _reaction_river_items(
+    river_items: list[dict[str, Any]],
+    reaction_tile: str,
+) -> list[dict[str, Any]]:
+    """Put the called tile last for libriichi's reaction validation.
+
+    A single-frame detector can append a glow-halo fragment after the real
+    tile.  libriichi requires the reaction tile to be the last tile in the
+    target river, so cut any trailing fragments once the tile is found.
+    """
+
+    target_base = base_code(reaction_tile)
+    for index in range(len(river_items) - 1, -1, -1):
+        if base_code(str(river_items[index]["tile"])) == target_base:
+            return river_items[: index + 1]
+    return river_items + [{"tile": reaction_tile}]
+
+
 class SnapshotBuilder:
     """Caches the pjura model and RapidOCR HUD reader."""
 
@@ -200,26 +326,14 @@ class SnapshotBuilder:
                         f"（应有 {concealed_count} 张）"
                     )
                 highlighted = find_highlighted_discard(rgb, rivers)
-                if highlighted is not None:
-                    target, reaction_tile_box, _score = highlighted
-                    reaction_tile = to_mjai(reaction_tile_box.code)
-                elif "chi" in actions:
-                    target = 3
-                    if not rivers[target]:
-                        raise VisionError("吃牌提示缺少上家河牌")
-                    reaction_tile = to_mjai(rivers[target][-1].code)
-                elif "pon" in actions and "win" not in actions:
-                    candidates = _pon_candidates(hand, rivers)
-                    if len(candidates) != 1:
-                        raise VisionError(
-                            f"无法唯一确定碰牌来源: {len(candidates)} 个候选"
-                        )
-                    target, reaction_tile = candidates[0]
-                else:
-                    raise VisionError(
-                        "当前鸣牌提示需要目标推断，且未定位到高亮弃牌: "
-                        + ",".join(actions)
-                    )
+                target, reaction_tile = _reaction_resolution(
+                    hand,
+                    concealed,
+                    rivers,
+                    actions,
+                    highlighted,
+                    len(self_melds),
+                )
                 phase = "reaction"
             elif (
                 hud.action_seconds is not None
@@ -242,6 +356,12 @@ class SnapshotBuilder:
                     )
                 raise VisionError("未到己方回合或未检测到可用鸣牌")
 
+        snapshot_rivers = [_river_items(river) for river in rivers]
+        if phase == "reaction" and target is not None and reaction_tile is not None:
+            snapshot_rivers[target] = _reaction_river_items(
+                snapshot_rivers[target], reaction_tile
+            )
+
         snapshot: dict[str, Any] = {
             "player_id": 0,
             "oya": hud.dealer_offset,
@@ -255,7 +375,7 @@ class SnapshotBuilder:
             "hand": [to_mjai(tile.code) for tile in concealed],
             "draw": to_mjai(draw.code) if draw is not None else None,
             "dora": [to_mjai(tile.code) for tile in dora],
-            "rivers": [_river_items(river) for river in rivers],
+            "rivers": snapshot_rivers,
             "melds": melds,
             "riichi": list(riichi),
             "phase": phase,
