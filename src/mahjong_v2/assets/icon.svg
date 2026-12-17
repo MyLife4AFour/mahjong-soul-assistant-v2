@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="7" y="4" width="50" height="56" rx="10" fill="#f8fafc" stroke="#7f8da6" stroke-width="2"/>
+  <rect x="12" y="9" width="40" height="46" rx="6" fill="#ffffff" stroke="#d5dbe7" stroke-width="1"/>
+  <path d="M14 48h36v7H14z" fill="#f2c94c" opacity="0.75"/>
+  <text x="32" y="42" text-anchor="middle" font-family="serif" font-size="34" font-weight="700" fill="#c43a31">中</text>
+</svg>

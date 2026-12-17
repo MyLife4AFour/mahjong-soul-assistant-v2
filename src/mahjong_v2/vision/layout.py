@@ -580,6 +580,30 @@ _ACTION_TIMER_BOX = (0.70, 0.60, 0.86, 0.82)
 _KYOTAKU_COUNTER_BOX = (0.02, 0.10, 0.11, 0.18)
 _HONBA_COUNTER_BOX = (0.11, 0.10, 0.20, 0.18)
 
+# Recognition-only HUD crops.  These harvest the geometry from the reference
+# Majan 1366 layout (scaled relative to the client area) and are deliberately
+# tighter than the detection-backed fallback crops.  Direct PP-OCR recognition
+# on these crops is ~50-100x faster than running the detection model for every
+# HUD field.  The old detection-backed reader remains as a correctness net.
+_FAST_ROUND_BOX = (0.47584, 0.359375, 0.52708, 0.391925)
+_FAST_REMAINING_BOX = (0.471, 0.394, 0.531, 0.424)
+_FAST_SCORE_RECTS = (
+    (0.472, 0.432, 0.530, 0.462, 0),
+    (0.534, 0.351, 0.559, 0.429, 270),
+    (0.472, 0.321, 0.530, 0.351, 180),
+    (0.445, 0.351, 0.470, 0.429, 90),
+)
+_FAST_KYOTAKU_BOX = (0.06003, 0.125, 0.07906, 0.16276)
+_FAST_HONBA_BOX = (0.13177, 0.125, 0.15227, 0.16276)
+_FAST_MATCH_BOXES = (
+    (0.010, 0.170, 0.200, 0.230),
+    (0.010, 0.170, 0.190, 0.230),
+    (0.008, 0.168, 0.200, 0.232),
+)
+_FAST_TIMER_BOX = (0.732, 0.707, 0.900, 0.822)
+_FAST_MATCH_MIN_SCORE = 0.70
+_FAST_TIMER_MAX_SECONDS = 360
+
 
 class HudReader:
     """RapidOCR-backed HUD reader with a process-wide lazy engine."""
@@ -599,7 +623,6 @@ class HudReader:
                             "rapidocr_onnxruntime is not installed in this interpreter"
                         ) from exc
                     engine = RapidOCR()
-                    engine.use_text_det = False
                     self._engine = engine
         return self._engine
 
@@ -648,6 +671,48 @@ class HudReader:
             )
         ]
 
+    def _rec_image(self, image: Image.Image) -> list[tuple[str, float]]:
+        """Run PP-OCR recognition only on an already cropped image."""
+
+        with self._lock:
+            engine = self._get_engine()
+            result, _ = engine(
+                np.asarray(image),
+                use_det=False,
+                use_cls=False,
+                use_rec=True,
+            )
+        texts: list[tuple[str, float]] = []
+        for entry in result or []:
+            if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+                continue
+            if isinstance(entry[0], str):
+                text, score = entry[0], entry[1]
+            elif len(entry) >= 3 and isinstance(entry[1], str):
+                text, score = entry[1], entry[2]
+            else:
+                continue
+            texts.append(
+                (unicodedata.normalize("NFKC", str(text)).strip(), float(score))
+            )
+        return texts
+
+    def _texts_rec(
+        self,
+        rgb: np.ndarray,
+        rect: Sequence[float],
+        *,
+        rotation: int = 0,
+    ) -> list[tuple[str, float]]:
+        """Recognition-only OCR on a tight, fixed HUD crop."""
+
+        height, width = rgb.shape[:2]
+        x0, y0, x1, y1 = _rect(rect, width, height)
+        image = Image.fromarray(rgb[:, :, :3]).crop((x0, y0, x1, y1))
+        if rotation:
+            image = image.rotate(rotation, expand=True)
+        return self._rec_image(image)
+
     def read_action_timer(self, rgb: np.ndarray) -> int | None:
         """Return the countdown value when the decision timer is visible.
 
@@ -656,17 +721,35 @@ class HudReader:
         lobby/replay frames must not be mistaken for a decision phase.
         """
 
-        for text, score in self._texts_scored(
-            rgb, _ACTION_TIMER_BOX, scale=1
-        ):
+        for text, score in self._texts_rec(rgb, _FAST_TIMER_BOX):
             if score < 0.60:
                 continue
             compact = re.sub(r"\s+", "", text)
+            # Long-thinking rooms show values well above 60 seconds, and the
+            # nearby "+N" bonus digits can be glued to the timer by OCR.
+            if "+" in compact:
+                continue
             # OCR may include a neighbouring button glyph (e.g. "過10").
-            for number in re.findall(r"\d{1,2}", compact):
+            for number in re.findall(r"\d{1,3}", compact):
                 value = int(number)
-                if 1 <= value <= 60:
+                if 1 <= value <= _FAST_TIMER_MAX_SECONDS:
                     return value
+        return None
+
+    def _read_counter_fast(
+        self, rgb: np.ndarray, rect: Sequence[float]
+    ) -> int | None:
+        """Recognition-only read of one xN counter; None means no token."""
+
+        for text, score in self._texts_rec(rgb, rect):
+            if score < 0.30:
+                continue
+            compact = re.sub(r"\s+", "", text)
+            match = re.fullmatch(r"[xX×](\d{1,3})", compact)
+            if match is None:
+                match = re.fullmatch(r"(\d{1,3})", compact)
+            if match is not None:
+                return int(match.group(1))
         return None
 
     def _read_counter(self, rgb: np.ndarray, rect: Sequence[float]) -> int:
@@ -697,10 +780,13 @@ class HudReader:
     def read_counters(self, rgb: np.ndarray) -> tuple[int, int]:
         """Return (kyotaku, honba) visible below the dora indicators."""
 
-        return (
-            self._read_counter(rgb, _KYOTAKU_COUNTER_BOX),
-            self._read_counter(rgb, _HONBA_COUNTER_BOX),
-        )
+        kyotaku = self._read_counter_fast(rgb, _FAST_KYOTAKU_BOX)
+        if kyotaku is None:
+            kyotaku = self._read_counter(rgb, _KYOTAKU_COUNTER_BOX)
+        honba = self._read_counter_fast(rgb, _FAST_HONBA_BOX)
+        if honba is None:
+            honba = self._read_counter(rgb, _HONBA_COUNTER_BOX)
+        return kyotaku, honba
 
     def read_match_type(self, rgb: np.ndarray, round_wind: str) -> str:
         """Read 四人东/四人南 from the room label below the dora HUD.
@@ -710,15 +796,126 @@ class HudReader:
         the previous behaviour.
         """
 
-        for token in self._texts(rgb, (0.0, 0.13, 0.30, 0.24), scale=4):
-            compact = re.sub(r"\s+", "", token)
-            if re.search(r"[四4]人(?:南|南場|南场)", compact):
-                return "hanchan"
-            if re.search(r"[四4]人(?:东|東)", compact):
-                return "tonpuu"
+        # A single-pixel crop difference can flip 南 to 中 in the compact
+        # recognition model, so try a couple of slightly different crops.
+        for rect in _FAST_MATCH_BOXES:
+            for token, score in self._texts_rec(rgb, rect):
+                if score < _FAST_MATCH_MIN_SCORE:
+                    continue
+                compact = re.sub(r"\s+", "", token)
+                if re.search(r"[四4]人(?:南|南場|南场)", compact):
+                    return "hanchan"
+                if re.search(r"[四4]人(?:东|東|一局)", compact):
+                    return "tonpuu"
         return "hanchan"
 
+    def _parse_round(
+        self, tokens: Iterable[tuple[str, float]]
+    ) -> tuple[str, int] | None:
+        mapping = {
+            "東": "E",
+            "东": "E",
+            "束": "E",
+            "南": "S",
+            "西": "W",
+            "北": "N",
+        }
+        for token, score in tokens:
+            if score < 0.55:
+                continue
+            compact = re.sub(r"\s+", "", token)
+            match = re.search(r"([東东束南西西北])([1-4])局", compact)
+            if match is not None:
+                return mapping[match.group(1)], int(match.group(2))
+        for token, score in tokens:
+            if score < 0.55 or "局" not in token:
+                continue
+            compact = re.sub(r"\s+", "", token)
+            round_char: str | None = None
+            for char in compact:
+                round_char = mapping.get(char)
+                if round_char is not None:
+                    break
+            digit = re.search(r"([1-4])", compact)
+            if round_char is not None:
+                return round_char, int(digit.group(1)) if digit is not None else 1
+        return None
+
+    def _parse_remaining(
+        self, tokens: Iterable[tuple[str, float]]
+    ) -> int | None:
+        for token, score in tokens:
+            if score < 0.70:
+                continue
+            compact = re.sub(r"\s+", "", token)
+            match = re.search(r"余\D*(\d{1,3})", compact)
+            if match is None and score >= 0.90:
+                match = re.search(r"(\d{1,3})", compact)
+            if match is not None:
+                value = int(match.group(1))
+                if 0 <= value <= 70:
+                    return value
+        return None
+
+    def _read_scores_fast(self, rgb: np.ndarray) -> tuple[int, int, int, int] | None:
+        scores: list[int] = []
+        for x0, y0, x1, y1, rotation in _FAST_SCORE_RECTS:
+            found: int | None = None
+            for token, score in self._texts_rec(
+                rgb, (x0, y0, x1, y1), rotation=rotation
+            ):
+                if score < 0.60:
+                    continue
+                compact = re.sub(r"\s+", "", token)
+                match = re.search(r"\d{2,7}", compact)
+                if match is not None:
+                    found = int(match.group())
+                    break
+            if found is None:
+                return None
+            scores.append(found)
+        return tuple(scores)  # type: ignore[return-value]
+
+    def read_fast(self, rgb: np.ndarray) -> HudReading | None:
+        """Read the HUD with recognition-only OCR.
+
+        Returns None for any unreadable core field or dealer marker; callers
+        then fall back to the slower detection-backed reader.
+        """
+
+        round_info = self._parse_round(self._texts_rec(rgb, _FAST_ROUND_BOX))
+        if round_info is None:
+            return None
+        round_char, kyoku = round_info
+        remaining = self._parse_remaining(self._texts_rec(rgb, _FAST_REMAINING_BOX))
+        if remaining is None:
+            return None
+        scores = self._read_scores_fast(rgb)
+        if scores is None:
+            return None
+        dealer = _dealer_offset(rgb)
+        if dealer is None:
+            return None
+        kyotaku, honba = self.read_counters(rgb)
+        return HudReading(
+            round_wind=round_char,
+            kyoku=kyoku,
+            remaining=remaining,
+            scores=scores,
+            dealer_offset=dealer,
+            honba=honba,
+            kyotaku=kyotaku,
+            action_seconds=self.read_action_timer(rgb),
+            match_type=self.read_match_type(rgb, round_char),
+        )
+
     def read(self, rgb: np.ndarray) -> HudReading:
+        fast = self.read_fast(rgb)
+        if fast is not None:
+            return fast
+        return self._read_slow(rgb)
+
+    def _read_slow(self, rgb: np.ndarray) -> HudReading:
         height, width = rgb.shape[:2]
         center_tokens = self._texts(rgb, (0.43, 0.31, 0.58, 0.45), scale=3)
         # Round wind and kyoku are in one label e.g. 東1局.  RapidOCR often
