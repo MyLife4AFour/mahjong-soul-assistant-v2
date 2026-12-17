@@ -333,7 +333,16 @@ class SnapshotBuilder:
                         f"手牌张数异常: 暗手 {len(hand)} 张"
                         f"（应有 {concealed_count} 张）"
                     )
-                highlighted = find_highlighted_discard(rgb, rivers)
+                # Chi can only come from the left player.  A non-candidate
+                # highlight on another seat's river (for example a later
+                # pon/ron prompt) must not mask the left player's glowing
+                # chi tile.  For prompts with multiple action types keep the
+                # global scan so that a ron highlight on another seat can
+                # still validate the reaction.
+                single_chi = set(actions) == {"chi"}
+                highlighted = find_highlighted_discard(
+                    rgb, rivers, seats=(3,) if single_chi else None
+                )
                 target, reaction_tile = _reaction_resolution(
                     hand,
                     concealed,

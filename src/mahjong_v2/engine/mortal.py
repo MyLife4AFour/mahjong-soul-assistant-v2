@@ -15,9 +15,9 @@ from typing import Any, Container, Sequence
 
 import numpy as np
 
-from mahjong_v2.runtime import prepare_nvidia_dll_paths
+from mahjong_v2.runtime import prepare_nvidia_dll_paths, resource_root
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = resource_root()
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "third_party" / "mortal" / "mortal.onnx"
 LIBRIICHI_DIR = PROJECT_ROOT / "third_party" / "libriichi"
 

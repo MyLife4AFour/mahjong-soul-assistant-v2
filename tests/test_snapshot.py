@@ -385,3 +385,25 @@ def test_bonus_timer_keeps_call_discard_after_our_meld(
     assert state.snapshot["phase"] == "call_discard"
     assert state.snapshot["target"] is None
     assert state.snapshot["melds"][0]
+
+
+def test_live_chi_prompt_uses_only_the_left_seat_highlight(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    # A captured live chi prompt where another seat's river tail has a
+    # brighter glow than the left player's actual call tile.  The chi target
+    # is constrained to seat 3, so the resolver must not let the other
+    # seat's highlight hide the valid left-river tail.
+    state = builder.read(_load_rgb("game-live-chi-live-1920.png"))
+    assert state.actions == ("chi",)
+    assert state.snapshot["phase"] == "reaction"
+    assert state.snapshot["target"] == 3
+    assert state.snapshot["reaction_tile"] == "6p"
+    assert state.snapshot["rivers"][3][-1] == {"tile": "6p"}
+    evaluation = engine.evaluate(state.snapshot)
+    assert {candidate.semantic for candidate in evaluation.candidates} == {
+        "pass",
+        "chi",
+    }
+    assert evaluation.best.semantic in {"pass", "chi"}

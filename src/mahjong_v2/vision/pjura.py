@@ -16,9 +16,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from mahjong_v2.runtime import prepare_nvidia_dll_paths
+from mahjong_v2.runtime import prepare_nvidia_dll_paths, resource_root
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = resource_root()
 DEFAULT_MODEL_DIR = (
     PROJECT_ROOT / "third_party" / "pjura-mahjong-soul-vision"
 )

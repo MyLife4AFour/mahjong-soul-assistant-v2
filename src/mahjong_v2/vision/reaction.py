@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Iterable, Sequence
 
 import cv2
 import numpy as np
@@ -51,6 +51,7 @@ def _ring_glow(mask: np.ndarray, box: tuple[int, int, int, int], margin: int) ->
 def find_highlighted_discard(
     rgb: np.ndarray,
     rivers: Sequence[Sequence[TileBox]],
+    seats: Iterable[int] | None = None,
 ) -> tuple[int, TileBox, float] | None:
     """Return (seat, tile, score) for the strongest highlighted river tail.
 
@@ -68,7 +69,10 @@ def find_highlighted_discard(
     margin = max(6, round(12 * scale))
     mask = highlight_mask(rgb)
     best: tuple[int, TileBox, float] | None = None
-    for seat in (1, 2, 3):
+    allowed = (1, 2, 3) if seats is None else tuple(seats)
+    for seat in allowed:
+        if seat not in (1, 2, 3):
+            raise ValueError(f"invalid opponent seat: {seat}")
         if not rivers[seat]:
             continue
         tile = rivers[seat][-1]
