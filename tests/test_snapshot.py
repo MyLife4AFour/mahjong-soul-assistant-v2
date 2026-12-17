@@ -371,3 +371,17 @@ def test_chi_win_prompt_disambiguates_highlight_artifact_with_hand_constraints(
         "ron",
     }
     assert evaluation.best.semantic == "ron"
+
+
+def test_bonus_timer_keeps_call_discard_after_our_meld(
+    builder: SnapshotBuilder,
+) -> None:
+    # A 5+20 room renders the live countdown with a "+16" reserve suffix.
+    # That plus sign must not hide an otherwise valid call-discard frame.
+    state = builder.read(
+        _load_rgb("game-live-reference-call-discard-1920.png")
+    )
+    assert state.hud.action_seconds == 4
+    assert state.snapshot["phase"] == "call_discard"
+    assert state.snapshot["target"] is None
+    assert state.snapshot["melds"][0]

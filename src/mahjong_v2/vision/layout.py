@@ -726,8 +726,12 @@ class HudReader:
                 continue
             compact = re.sub(r"\s+", "", text)
             # Long-thinking rooms show values well above 60 seconds, and the
-            # nearby "+N" bonus digits can be glued to the timer by OCR.
+            # nearby "+N" bonus digits can be glued to the timer by OCR (for
+            # example "4+16" in a 5+20 room).  The number before "+" is the
+            # live countdown; the reserve digits must not leak into it.
             if "+" in compact:
+                compact = compact.split("+", 1)[0]
+            if not compact:
                 continue
             # OCR may include a neighbouring button glyph (e.g. "過10").
             for number in re.findall(r"\d{1,3}", compact):
