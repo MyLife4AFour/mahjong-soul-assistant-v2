@@ -7,9 +7,9 @@
 - 第三方模型：`third_party/pjura-mahjong-soul-vision`（Apache-2.0）、`third_party/mortal`（AGPL-3.0-or-later）、`third_party/libriichi`（AGPL-3.0-or-later，当前为 Majan 同版本运行库）。
 - 范围：只做本地视觉 + Mortal 决策；**不加入 DeepSeek 复盘/顾问**；最终独立桌面版必须安装在 E 盘，桌面仅保留启动快捷方式。
 - 安装：当前已安装版为 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`；桌面 `雀魂助手.lnk` 已切换到该 v2 可执行文件（旧 v1 快捷方式备份为 `scratch/雀魂助手-v1-backup.lnk`，旧 v1 安装目录 `E:\deepseekharness\MahjongSoulAssistant` 保留供回退）。
-- 最新验证：`pytest -q` → **52 passed**（约 23 秒），以下功能均已覆盖测试：
+- 最新验证：`pytest -q` → **54 passed**（约 21 秒），以下功能均已覆盖测试：
   - 小分辨率帧识别前会归一化到 1920 宽；1280×720/1600×900 的实时吃牌与 call-discard 场景通过回归（`test_small_capture_is_normalized_to_training_scale`）。仅荣和提示（动作裁剪为 `win`）可解析真实荣和+吃帧的 6m 目标并交由 Mortal 得出荣和（`test_win_only_prompt_resolves_ron_target`）；结算画面正确归类为无牌桌（`test_result_screen_is_reported_as_no_table`，fixture `game-live-result-1364.png`）。离开/自动摸切弹窗通过弹窗文字 OCR（`HudReader.has_away_dialog`）归类为“未到己方回合”，不再给出过期建议（fixture `game-live-away-1920.png`，`test_away_auto_play_dialog_is_reported_as_not_our_turn`）。
-  - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、157 帧可完整通过 Mortal 引擎**；失败 9 帧 = 自家副露动画过渡 4、对手杠过渡动画中 2p 被遮挡/低置信 4、未到己方回合 1（结果见 `scratch/userdata_scan_kan2.json`；该语料不纳入测试套件）。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）。
+  - Majan `recognition-errors` 语料 166 张 1920×1080 参考帧复扫：**161 帧可生成快照、161 帧全部通过 Mortal 引擎**；失败 5 帧 = 自家副露动画过渡 4、未到己方回合 1（结果见 `scratch/userdata_scan_kan4.json`；该语料不纳入测试套件）。低置信度高亮尾牌重试（0/90/180/270 朝向 + 按钮/暗手候选校验）修复了 3 张 chi 目标误判（`game-live-reference-chi-0010-1920.png`）；低置信度/被遮挡的对手暗杠动画帧（action-0016/0017/0018/0024）由两档阈值、landscape 牌框过滤与 `_low_confidence_kan_tiles` 恢复（`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png`，`test_low_confidence_occluded_kan_is_recovered`、`test_partially_confident_kan_is_recovered`）。
   - pjura 牌面分类：4 张 fixture 共 54 个 crop，54/54；GPU 也可用。
   - SnapshotBuilder → libriichi `PlayerState.from_snapshot` → Mortal ONNX 的完整链路。
   - 手牌、宝牌、四家牌河（4×6 槽位网格 + 牌面组件精修）、自家吃/碰（含重叠组件拆分）、吃牌响应、碰牌响应及唯一来源推断。
@@ -34,7 +34,7 @@
 - `src/mahjong_v2/state/offers.py`：从暗手与按钮语义推断被鸣出/荣和牌的候选集合。
 - `src/mahjong_v2/engine/mortal.py`：Mortal ONNX 动作解码与评估。
 - `src/mahjong_v2/capture.py`、`src/mahjong_v2/cli.py`、`src/mahjong_v2/app.py`：抓屏、命令行、桌面 UI。
-- `tests/`：46 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png` 与参考项目 demo 截图裁剪）。
+- `tests/`：54 项测试和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png`、`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png` 与参考项目 demo 截图裁剪）。
 
 ## 继续事项
 
@@ -49,7 +49,7 @@
 ## 最新安装版验收
 
 - 提交 `a8f185b` 的 E 盘安装版已在真实 1920×1080 友人场 CPU 对局中完成自动监控响应验收：13:19:09 左家 8m“吃”提示帧（`scratch/round17-reaction-131909.png`）出现后，UI 约 2 秒内显示“跳过 99.2% / 吃八万 0.8%”（`scratch/round17-ui-plus2.png`、`scratch/round17-ui-strategy-crop.png`、`scratch/round17-ui-candidates-crop.png`）；提示超时/离开弹窗时恢复“等待你的回合…”。
-- 当前安装版为 `eb88bce`：在 `a8f185b` 实时响应验收基础上加入横置牌 `kakan` 事件识别、按可见响应按钮过滤引擎建议（`reaction_allowed_semantics`）以及离开/自动摸切弹窗检测（`HudReader.has_away_dialog`，命中后返回等待并提示未到己方回合，避免切换提示期间给出过期建议），pytest 52 passed；安装版已用离开弹窗 fixture 冒烟并记录 `scratch/desktop-v2-installed-eb88bce-away.png`。
+- 当前安装版为 `ef06055`：在 `eb88bce` 的基础上加入遮挡/低置信度对手暗杠恢复（`_low_confidence_kan_tiles`、landscape 牌框过滤、放宽阈值分组）与对应回归测试，pytest 54 passed；Majan 166 帧复扫 161 帧可读且 161 帧全部通过 Mortal。此前 `eb88bce` 已加入离开/自动摸切弹窗检测（`HudReader.has_away_dialog`，命中后返回等待并提示未到己方回合，避免切换提示期间给出过期建议）与按可见响应按钮过滤建议（`reaction_allowed_semantics`）。
 
 ## 恢复命令
 
