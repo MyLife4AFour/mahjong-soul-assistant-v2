@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -94,6 +96,48 @@ QProgressBar::chunk { background: #43c9b9; border-radius: 3px; }
 #CandidateTop { font-size: 12px; font-weight: 700; color: #ffffff; }
 #TileBadge { font-size: 10px; color: #7d93a9; }
 """
+
+
+def _failure_artifact_dir() -> Path:
+    """Directory for screenshots and snapshots captured when analysis fails."""
+    if getattr(sys, "frozen", False):
+        root = Path(sys.executable).resolve().parent
+    else:
+        root = Path(__file__).resolve().parents[2]
+    directory = root / "logs"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _save_failure_artifact(
+    image: np.ndarray | None,
+    state: VisibleState | None,
+    exc: BaseException,
+    *,
+    prefix: str,
+) -> Path | None:
+    """Persist the failing frame and parser state for later offline diagnosis."""
+    try:
+        directory = _failure_artifact_dir()
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        stem = f"{prefix}-{stamp}"
+        if image is not None:
+            Image.fromarray(image).save(directory / f"{stem}.png")
+        payload: dict[str, Any] = {
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "error": repr(exc),
+            "traceback": traceback.format_exc(),
+        }
+        if state is not None:
+            payload["actions"] = list(state.actions)
+            payload["snapshot"] = state.snapshot
+        (directory / f"{stem}.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+        return directory
+    except Exception:
+        return None
 
 
 def _tile_pixmap(code: str) -> QPixmap:
@@ -190,6 +234,8 @@ class MonitorThread(QThread):
         transient_errors = 0
         error_reported = False
         while not self._stop.is_set():
+            capture = None
+            state = None
             try:
                 capture = capture_game_client()
                 state = builder.read(capture.image)
@@ -240,12 +286,30 @@ class MonitorThread(QThread):
                     transient_errors += 1
                     if transient_errors >= 3 and not error_reported:
                         error_reported = True
-                        self._status("error", "读取失败", "当前牌局无法读取", message)
+                        saved = _save_failure_artifact(
+                            capture.image if capture is not None else None,
+                            state,
+                            exc,
+                            prefix="vision-error",
+                        )
+                        detail = message
+                        if saved is not None:
+                            detail += f"；失败画面已保存到 {saved}"
+                        self._status("error", "读取失败", "当前牌局无法读取", detail)
             except Exception as exc:  # noqa: BLE001 - keep monitor alive
                 transient_errors += 1
                 if transient_errors >= 3 and not error_reported:
                     error_reported = True
-                    self._status("error", "分析失败", "局面分析失败", str(exc))
+                    saved = _save_failure_artifact(
+                        capture.image if capture is not None else None,
+                        state,
+                        exc,
+                        prefix="analysis-error",
+                    )
+                    detail = str(exc)
+                    if saved is not None:
+                        detail += f"；失败画面已保存到 {saved}"
+                    self._status("error", "分析失败", "局面分析失败", detail)
             else:
                 transient_errors = 0
                 error_reported = False
@@ -271,6 +335,8 @@ class ScreenshotThread(QThread):
 
     def run(self) -> None:
         self.status_changed.emit("loading", "分析中", "正在分析截图…", str(self.path))
+        image = None
+        state = None
         try:
             image = np.asarray(Image.open(self.path).convert("RGB"), dtype=np.uint8)
             builder = SnapshotBuilder()
@@ -284,7 +350,16 @@ class ScreenshotThread(QThread):
                 ),
             )
         except Exception as exc:  # noqa: BLE001 - show all failures in the UI
-            self.status_changed.emit("error", "分析失败", "截图无法分析", str(exc))
+            saved = _save_failure_artifact(
+                image,
+                state,
+                exc,
+                prefix="screenshot-error",
+            )
+            detail = str(exc)
+            if saved is not None:
+                detail += f"；失败画面已保存到 {saved}"
+            self.status_changed.emit("error", "分析失败", "截图无法分析", detail)
         else:
             self.analysis_ready.emit(
                 Analysis(
