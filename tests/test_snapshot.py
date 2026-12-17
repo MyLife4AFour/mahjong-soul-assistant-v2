@@ -13,6 +13,7 @@ from mahjong_v2.state.offers import reaction_allowed_semantics
 from mahjong_v2.state.snapshot import (
     SnapshotBuilder,
     _meld_event,
+    _normalize_five_counts,
     _opponent_meld_event,
 )
 from mahjong_v2.vision.layout import (
@@ -254,6 +255,71 @@ def test_synthetic_call_discard_frame_is_decoded(
     evaluation = engine.evaluate(standard)
     assert evaluation.legal_count > 0
     assert evaluation.best.semantic == "discard"
+
+
+def test_red_five_normalization_restores_missing_red_copies() -> None:
+    snapshot = {
+        "hand": ["5m", "5m", "5m"],
+        "draw": "5m",
+        "dora": [],
+        "melds": [[], [], [], []],
+        "rivers": [[], [], [], []],
+        "reaction_tile": None,
+    }
+    _normalize_five_counts(snapshot)
+    assert snapshot["hand"] == ["5m", "5m", "5m"]
+    assert snapshot["draw"] == "5mr"
+
+
+def test_red_five_normalization_keeps_one_red_copy() -> None:
+    snapshot = {
+        "hand": ["5pr"],
+        "draw": "5pr",
+        "dora": [],
+        "melds": [[], [], [], []],
+        "rivers": [[], [], [], []],
+        "reaction_tile": None,
+    }
+    _normalize_five_counts(snapshot)
+    assert snapshot["hand"] == ["5pr"]
+    assert snapshot["draw"] == "5p"
+
+
+def test_missing_red_five_normalization_avoids_engine_physical_conflict(
+    builder: SnapshotBuilder, engine: MortalSnapshotEngine
+) -> None:
+    image = np.array(
+        Image.open(
+            FIXTURES / "game-live-self-four-melds-north-kakan-1920.png"
+        ).convert("RGB")
+    )
+    state = builder.read(image)
+    snapshot = json.loads(json.dumps(state.snapshot))
+    snapshot["melds"][0][0]["consumed"] = ["3m", "5m"]
+    snapshot["hand"] = ["5m", "5m"]
+    snapshot["dora"] = ["5m", "6p"]
+    with pytest.raises(RuntimeError, match="physical tile conflict"):
+        engine.evaluate(snapshot)
+
+    _normalize_five_counts(snapshot)
+    assert sum(
+        code in ("5m", "5mr")
+        for code in [
+            *snapshot["hand"],
+            *snapshot["dora"],
+            *snapshot["melds"][0][0]["consumed"],
+        ]
+    ) == 4
+    assert any(
+        code == "5mr"
+        for code in [
+            *snapshot["hand"],
+            *snapshot["dora"],
+            *snapshot["melds"][0][0]["consumed"],
+        ]
+    )
+    evaluation = engine.evaluate(snapshot)
+    assert evaluation.legal_count >= 1
 
 
 def test_nonzero_kyotaku_and_honba_are_read(builder: SnapshotBuilder) -> None:
