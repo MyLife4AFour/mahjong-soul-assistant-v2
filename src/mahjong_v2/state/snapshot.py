@@ -65,11 +65,25 @@ def _deaka_mjai(code: str) -> str:
     }.get(code, code)
 
 
+def _is_open_kan(group: Sequence[TileBox]) -> bool:
+    """Whether a four-tile group contains a sideways (called/added) tile.
+
+    A closed kan is displayed as four upright tiles.  An added kan or an
+    open kan has one sideways tile.  A single frame cannot reliably tell
+    kakan from daiminkan, so the structurally valid ``kakan`` event (no
+    target required) is used for both; both represent the same open kan.
+    """
+
+    return any(tile.box[2] > tile.box[3] * 1.2 for tile in group)
+
+
 def _meld_event(group: Sequence[TileBox]) -> dict[str, Any]:
     codes = [to_mjai(tile.code) for tile in group]
     if len(codes) == 4:
         if len({_deaka_mjai(code) for code in codes}) != 1:
             raise VisionError("四张副露牌型异常")
+        if _is_open_kan(group):
+            return {"type": "kakan", "actor": 0, "pai": codes[0], "consumed": codes[1:]}
         return {"type": "ankan", "actor": 0, "consumed": codes}
     if len(codes) == 3:
         kind = "pon" if len({_deaka_mjai(code) for code in codes}) == 1 else "chi"
@@ -92,6 +106,8 @@ def _opponent_meld_event(seat: int, group: Sequence[TileBox]) -> dict[str, Any]:
     if len(codes) == 4:
         if len({_deaka_mjai(code) for code in codes}) != 1:
             raise VisionError("对手四张副露牌型异常")
+        if _is_open_kan(group):
+            return {"type": "kakan", "actor": seat, "pai": codes[0], "consumed": codes[1:]}
         return {"type": "ankan", "actor": seat, "consumed": codes}
     if len(codes) != 3:
         raise VisionError("对手四张副露（杠）暂未支持")

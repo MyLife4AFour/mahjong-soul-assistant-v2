@@ -9,8 +9,13 @@ import pytest
 from PIL import Image
 
 from mahjong_v2.engine import MortalSnapshotEngine
-from mahjong_v2.state.snapshot import SnapshotBuilder
+from mahjong_v2.state.snapshot import (
+    SnapshotBuilder,
+    _meld_event,
+    _opponent_meld_event,
+)
 from mahjong_v2.vision.layout import (
+    TileBox,
     VisionError,
     detect_rivers,
     tile_white_min,
@@ -552,4 +557,62 @@ def test_left_pon_and_kan_are_grouped_together(
     assert left_melds[0]["pai"] == "1s"
     assert left_melds[1]["consumed"] == ["2p", "2p", "2p", "2p"]
     evaluation = engine.evaluate(state.snapshot)
+    assert evaluation.legal_count > 0
+
+
+def test_sideways_fourth_tile_is_an_open_kan_event() -> None:
+    upright = (60, 90)
+    upright_tiles = [
+        TileBox("2p", 0.95, (i * 70, 0, upright[0], upright[1]), 0)
+        for i in range(3)
+    ]
+    sideways_tile = TileBox("2p", 0.95, (240, 10, 90, 60), 90)
+    group = tuple([*upright_tiles, sideways_tile])
+
+    own = _meld_event(group)
+    assert own == {
+        "type": "kakan",
+        "actor": 0,
+        "pai": "2p",
+        "consumed": ["2p", "2p", "2p"],
+    }
+    opponent = _opponent_meld_event(3, group)
+    assert opponent == {
+        "type": "kakan",
+        "actor": 3,
+        "pai": "2p",
+        "consumed": ["2p", "2p", "2p"],
+    }
+
+
+def test_upright_fourth_tile_still_emits_ankan() -> None:
+    group = tuple(
+        TileBox("2p", 0.95, (i * 70, 0, 60, 90), 0)
+        for i in range(4)
+    )
+    assert _meld_event(group) == {
+        "type": "ankan",
+        "actor": 0,
+        "consumed": ["2p", "2p", "2p", "2p"],
+    }
+    assert _opponent_meld_event(2, group)["type"] == "ankan"
+
+
+def test_kakan_event_is_accepted_by_engine(
+    builder: SnapshotBuilder,
+    engine: MortalSnapshotEngine,
+) -> None:
+    state = builder.read(_load_rgb("game-live-left-pon-kan-1920.png"))
+    snapshot = state.snapshot
+    group = (
+        TileBox("2p", 0.95, (0, 0, 60, 90), 0),
+        TileBox("2p", 0.95, (70, 0, 60, 90), 0),
+        TileBox("2p", 0.95, (140, 0, 60, 90), 0),
+        TileBox("2p", 0.95, (210, 10, 90, 60), 90),
+    )
+    event = _opponent_meld_event(3, group)
+    assert event["type"] == "kakan"
+    left = snapshot["melds"][3]
+    left[next(i for i, meld in enumerate(left) if meld["type"] == "ankan")] = event
+    evaluation = engine.evaluate(snapshot)
     assert evaluation.legal_count > 0

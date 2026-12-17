@@ -848,7 +848,7 @@ def detect_opponent_melds(
         # The opponent trays contain full-size tile faces.  Their vertical
         # size is much larger than the own-hand meld rail; filter UI sparkles
         # and card backs by shape first, then by the model's confidence.
-        boxes = _white_components(
+        upright_boxes = _white_components(
             rotated_rgb,
             (0.0, 0.0, 1.0, 1.0),
             # Tiles in a tall left tray can be slightly narrower than a
@@ -860,9 +860,39 @@ def detect_opponent_melds(
             min_fill=0.35,
             pixel_min=pixel_min,
         )
+        # An open kan / added kan has one sideways tile whose face has the
+        # upright tile's width and height swapped.  A second pass catches
+        # those landscape components; duplicate boxes are removed by set().
+        sideways_boxes = _white_components(
+            rotated_rgb,
+            (0.0, 0.0, 1.0, 1.0),
+            min_width=max(48, int(0.065 * height)),
+            max_width=max(80, int(0.13 * height)),
+            min_height=max(24, int(0.025 * width)),
+            max_height=max(54, int(0.08 * width)),
+            min_fill=0.35,
+            pixel_min=pixel_min,
+        )
+        boxes = sorted(set(upright_boxes) | set(sideways_boxes), key=lambda box: box[0])
         tiles: list[TileBox] = []
         for box in boxes:
-            prediction = classify_upright(rotated_rgb, model, [box])[0]
+            # A sideways tile needs a 90-degree turn before classification.
+            # Upright tiles keep the existing zero-rotation fast path.
+            if box[2] > box[3] * 1.2:
+                predictions = _predict_rotations(
+                    model, rotated_rgb, box, (90, 270)
+                )
+                rotation, prediction = max(
+                    predictions.items(), key=lambda item: item[1].confidence
+                )
+                prediction = TileBox(
+                    code=prediction.code,
+                    confidence=prediction.confidence,
+                    box=box,
+                    rotation=rotation,
+                )
+            else:
+                prediction = classify_upright(rotated_rgb, model, [box])[0]
             if prediction.confidence < 0.35:
                 continue
             tiles.append(prediction)
