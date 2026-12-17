@@ -36,7 +36,7 @@
 - `src/mahjong_v2/state/offers.py`：从暗手与按钮语义推断被鸣出/荣和牌的候选集合。
 - `src/mahjong_v2/engine/mortal.py`：Mortal ONNX 动作解码与评估。
 - `src/mahjong_v2/capture.py`、`src/mahjong_v2/cli.py`、`src/mahjong_v2/app.py`：抓屏、命令行、桌面 UI。
-- `tests/`：78 项测试（另 1 项 xfail）和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png`、`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png`、`game-live-pon-chi-banner-1920.png`、`game-live-real-top-riichi-6m-1364.png`、`game-live-real-right-tonpon-1364.png`、`game-live-real-right-7m-top-8m-left-melds-1920.png`、`game-live-real-right-567p-top-345s-1920.png`、`game-live-real-left-riichi-top-chunpon-self-2meld-1882.png`、`game-live-real-left-kakan-3s-1920.png` 与参考项目 demo 截图裁剪）。
+- `tests/`：81 项测试（另 1 项 xfail）和 fixture（含合成 `game-step-now-call-discard.png`、`hud-honba-kyotaku-1364.png`、`game-live-pon-1364.png`、`game-live-ron-chi-1920.png`、`game-live-chi-live-1920.png`、`game-live-reference-call-discard-1920.png`、`game-live-friendlobby-1920.png`、`game-live-left-ankan-1920.png`、`game-live-left-pon-kan-1920.png`、`game-live-left-kan-lowconf-1920.png`、`game-live-left-kan-partial-1920.png`、`game-live-pon-chi-banner-1920.png`、`game-live-real-top-riichi-6m-1364.png`、`game-live-real-right-tonpon-1364.png`、`game-live-real-right-7m-top-8m-left-melds-1920.png`、`game-live-real-right-567p-top-345s-1920.png`、`game-live-real-left-riichi-top-chunpon-self-2meld-1882.png`、`game-live-real-left-kakan-3s-1920.png`、`game-live-user-riichi-multi-1920.png` 与参考项目 demo 截图裁剪）。
 
 ## 继续事项
 
@@ -51,7 +51,7 @@
 ## 最新安装版验收
 
 - 提交 `a8f185b` 的 E 盘安装版已在真实 1920×1080 友人场 CPU 对局中完成自动监控响应验收：13:19:09 左家 8m“吃”提示帧（`scratch/round17-reaction-131909.png`）出现后，UI 约 2 秒内显示“跳过 99.2% / 吃八万 0.8%”（`scratch/round17-ui-plus2.png`、`scratch/round17-ui-strategy-crop.png`、`scratch/round17-ui-candidates-crop.png`）；提示超时/离开弹窗时恢复“等待你的回合…”。
-- 当前安装版由 `ed71c83` 重新打包，PyInstaller one-dir 二进制 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`（SHA256 `76FC511C0D2627AAA874C221669FC38FC22A92E7EEEB43A91321B39951F41138`）；用安装版 `--screenshot` 验证真实 1882 自碰 1p 帧并显示“打二索”（证据 `scratch/desktop-v2-installed-201p-2.png`），并在真实左家 3s 加杠 fixture 上验证显示“跳过 68.8% / 吃一万 31.2%”（证据 `scratch/desktop-v2-installed-kakan.png`）。此前 `ef06055` 已加入遮挡/低置信度对手暗杠恢复；当前源码/安装版（应用代码）为 `ed71c83`，包含右/上家副露、唯一候选回退、16:9 归一化、审计修复、自家 1p 嵌套白点过滤、左家 3s 加杠识别与重复红五归一（166 帧参考语料 161 readable / 161 engine-ok），pytest 78 passed、1 xfailed（xfail 为右家 5p6p7p 已知限制）。
+- 当前安装版由 `0a5823f` 重新打包，PyInstaller one-dir 二进制 `E:\deepseekharness\MahjongSoulAssistantV2\MahjongSoulAssistantV2.exe`（SHA256 `78069CEF1CD2F9F318D68795DD6B9ABF1FDDEABA0A2E6C9B963F9311766407CB`）；用安装版 `--screenshot` 验证真实用户立直帧 `game-live-user-riichi-multi-1920.png`，主建议显示“立直 打 三索”、详情“立直后推荐：打 三索”，候选含“立直 打 三索 / 打 三索 / 打九万”等（证据 `scratch/desktop-v2-installed-riichi.png`）；真实吃牌 fixture 的候选标签已区分具体用牌组合（如 `game-live-1920-chi.png` 为“吃 5p 用 4p 6p”，`game-live-chi-live-1920.png` 为“吃 6p 用 4p 5p”）。此前 `ed71c83` 用安装版验证了 1882 自碰 1p 帧显示“打二索”（`scratch/desktop-v2-installed-201p-2.png`）和左家 3s 加杠帧显示“跳过 68.8% / 吃一万 31.2%”（`scratch/desktop-v2-installed-kakan.png`）；当前源码/安装版（应用代码）为 `0a5823f`，包含右/上家副露、唯一候选回退、16:9 归一化、审计修复、自家 1p 嵌套白点过滤、左家 3s 加杠识别与重复红五归一（166 帧参考语料 161 readable / 161 engine-ok），pytest 81 passed、1 xfailed（xfail 为右家 5p6p7p 已知限制）。
 
 ## 恢复命令
 
